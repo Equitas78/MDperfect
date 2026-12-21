@@ -1,0 +1,8 @@
+{
+  "name": "Folio — Markdown Reader & Editor",
+  "description": "A wide-screen Markdown reader and editor with live Mermaid diagram rendering, interactive checklists, and a Rust/WASM-ready parsing engine built for Cursor integration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

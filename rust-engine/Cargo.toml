@@ -1,0 +1,21 @@
+[package]
+name = "md-perfect-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Rust/WASM Markdown parsing, outline extraction, and AST engine for MD Perfect and Cursor webview integration."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pulldown-cmark = { version = "0.12", default-features = false, features = ["simd"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
