@@ -1,5 +1,5 @@
 import type { DocumentAst } from './types';
-import { parseMarkdown as parseTsParity, toggleTaskLine as toggleTsParity } from './markdownEngine';
+import { parseMarkdown as parseTsParity, toggleTaskLine as toggleTsParity } from './parser';
 
 interface RustWasmExports {
   default: () => Promise<void>;

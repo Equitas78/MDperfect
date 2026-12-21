@@ -1,4 +1,5 @@
 import type { BlockNode, DocumentAst, InlineNode } from './types';
+import { assertNever } from '../utils/assertNever';
 
 function escapeHtml(value: string): string {
   return value
@@ -21,6 +22,20 @@ function renderInlineHtml(nodes: InlineNode[]): string {
           return `<em>${renderInlineHtml(node.children)}</em>`;
         case 'strikethrough':
           return `<del>${renderInlineHtml(node.children)}</del>`;
+        case 'highlight': {
+          const styles: string[] = [];
+          if (node.background) styles.push(`background-color:${escapeHtml(node.background)}`);
+          if (node.color) styles.push(`color:${escapeHtml(node.color)}`);
+          const attr = styles.length > 0 ? ` style="${styles.join(';')}"` : '';
+          return `<mark${attr}>${renderInlineHtml(node.children)}</mark>`;
+        }
+        case 'styledText': {
+          const styles: string[] = [];
+          if (node.color) styles.push(`color:${escapeHtml(node.color)}`);
+          if (node.background) styles.push(`background-color:${escapeHtml(node.background)}`);
+          const attr = styles.length > 0 ? ` style="${styles.join(';')}"` : '';
+          return `<span${attr}>${renderInlineHtml(node.children)}</span>`;
+        }
         case 'code':
           return `<code>${escapeHtml(node.value)}</code>`;
         case 'link':
@@ -31,6 +46,8 @@ function renderInlineHtml(nodes: InlineNode[]): string {
           return `<sup><a href="#fn-${escapeHtml(node.label)}">[${escapeHtml(node.label)}]</a></sup>`;
         case 'lineBreak':
           return '<br />';
+        default:
+          return assertNever(node);
       }
     })
     .join('');
@@ -85,6 +102,8 @@ function renderBlockHtml(block: BlockNode): string {
       return `<section class="footnotes"><hr /><ol>${block.items
         .map((fn) => `<li id="fn-${escapeHtml(fn.label)}">${renderInlineHtml(fn.content)}</li>`)
         .join('')}</ol></section>`;
+    default:
+      return assertNever(block);
   }
 }
 

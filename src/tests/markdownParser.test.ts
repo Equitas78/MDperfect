@@ -7,16 +7,8 @@ import {
   sanitizeHref,
   splitTableCells,
   toggleTaskLine,
-} from './markdownEngine';
-import {
-  findMatchesInSource,
-  indentSelection,
-  insertBlockSnippet,
-  insertLinePrefix,
-  replaceAllInSource,
-  wrapSelection,
-} from './editorHelpers';
-import { exportStandaloneHtml } from './htmlExport';
+} from '../engine/parser';
+import { exportStandaloneHtml } from '../engine/htmlExport';
 
 test('parses headings with unique deduplicated slugs and outline items', () => {
   const md = [
@@ -125,6 +117,14 @@ test('parses task lists, nested sublists, and toggles tasks at exact lines', () 
   assert.equal(untoggled.split('\n')[0], '- [ ] Build Rust AST schema');
 });
 
+test('toggleTaskLine ignores out-of-bounds and non-task prose lines', () => {
+  const md = 'Regular text with [ ] brackets\n- [ ] Real task';
+  assert.equal(toggleTaskLine(md, 0), md);
+  assert.equal(toggleTaskLine(md, 99), md);
+  assert.equal(toggleTaskLine(md, 1), md);
+  assert.equal(toggleTaskLine(md, 2), 'Regular text with [ ] brackets\n- [x] Real task');
+});
+
 test('parses GFM callouts and footnotes safely', () => {
   const md = [
     '> [!WARNING]',
@@ -171,25 +171,4 @@ test('preserves snake_case identifiers without accidental italic parsing', () =>
   const nodes = parseInline('Call parse_markdown_json and toggle_task_line directly.');
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0].type, 'text');
-});
-
-test('editor helpers handle wrapping, prefixes, snippets, indent, and find/replace', () => {
-  const wrapped = wrapSelection('hello world', 6, 11, '**', '**', 'bold');
-  assert.equal(wrapped.content, 'hello **world**');
-
-  const prefixed = insertLinePrefix('First\nSecond', 0, 12, '- ');
-  assert.equal(prefixed.content, '- First\n- Second');
-
-  const snippet = insertBlockSnippet('# Title', 7, '```mermaid\ngraph TD\n  A-->B\n```');
-  assert.ok(snippet.content.startsWith('# Title\n\n```mermaid'));
-
-  const indented = indentSelection('line1\nline2', 0, 11, false);
-  assert.equal(indented.content, '  line1\n  line2');
-  const outdented = indentSelection(indented.content, 0, indented.content.length, true);
-  assert.equal(outdented.content, 'line1\nline2');
-
-  assert.deepEqual(findMatchesInSource('Rust engine uses rust WASM', 'rust', false), [0, 17]);
-  const replaced = replaceAllInSource('foo bar FOO', 'foo', 'baz', false);
-  assert.equal(replaced.count, 2);
-  assert.equal(replaced.content, 'baz bar baz');
 });

@@ -7,6 +7,8 @@ export type InlineNode =
   | { type: 'strong'; children: InlineNode[] }
   | { type: 'emphasis'; children: InlineNode[] }
   | { type: 'strikethrough'; children: InlineNode[] }
+  | { type: 'highlight'; color?: string; background?: string; children: InlineNode[] }
+  | { type: 'styledText'; color?: string; background?: string; children: InlineNode[] }
   | { type: 'code'; value: string }
   | { type: 'link'; href: string; title?: string; children: InlineNode[] }
   | { type: 'image'; src: string; alt: string; title?: string }
@@ -124,3 +126,4 @@ export type ViewMode = 'split' | 'read' | 'write';
 export type ReadingWidth = 'standard' | 'wide' | 'full';
 export type ReaderFont = 'sans' | 'serif';
 export type ThemeMode = 'light' | 'dark';
+export type MermaidPalette = 'cobalt' | 'forest' | 'warm' | 'vivid';

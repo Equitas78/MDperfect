@@ -1,12 +1,14 @@
 import React from 'react';
-import { Link2, Unlink2 } from 'lucide-react';
-import type { DocumentStats, ReaderFont, ReadingWidth } from '../engine/types';
+import { Link2, Palette, Unlink2 } from 'lucide-react';
+import type { DocumentStats, MermaidPalette, ReaderFont, ReadingWidth } from '../../engine/types';
 
 interface ReaderControlBarProps {
   readingWidth: ReadingWidth;
   onChangeReadingWidth: (width: ReadingWidth) => void;
   readerFont: ReaderFont;
   onChangeReaderFont: (font: ReaderFont) => void;
+  mermaidPalette: MermaidPalette;
+  onChangeMermaidPalette: (palette: MermaidPalette) => void;
   showSyncToggle: boolean;
   syncScroll: boolean;
   onToggleSyncScroll: () => void;
@@ -19,11 +21,20 @@ const WIDTH_OPTIONS: Array<{ id: ReadingWidth; label: string }> = [
   { id: 'full', label: 'Full' },
 ];
 
+const PALETTE_OPTIONS: Array<{ id: MermaidPalette; label: string }> = [
+  { id: 'cobalt', label: 'Cobalt' },
+  { id: 'forest', label: 'Forest' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'vivid', label: 'Vivid' },
+];
+
 export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
   readingWidth,
   onChangeReadingWidth,
   readerFont,
   onChangeReaderFont,
+  mermaidPalette,
+  onChangeMermaidPalette,
   showSyncToggle,
   syncScroll,
   onToggleSyncScroll,
@@ -31,7 +42,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
 }) => {
   return (
     <div className="no-print h-[44px] shrink-0 flex items-center justify-between gap-2.5 px-3.5 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#12161F] text-xs overflow-x-auto">
-      {/* Left: Wide-Screen Measure & Font Controls */}
+      {/* Left: Wide-Screen Measure, Font & Diagram Palette Controls */}
       <div className="flex items-center gap-2 shrink-0">
         <div
           role="group"
@@ -86,6 +97,31 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
           </button>
         </div>
 
+        {/* Diagram Color Palette */}
+        <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#EAEAE6] dark:bg-[#0E1116] text-[#474744] dark:text-[#CBD5E1] shrink-0">
+          <Palette
+            className="w-3.5 h-3.5 text-[#63635E] dark:text-[#94A3B8] shrink-0"
+            aria-hidden="true"
+          />
+          <span className="sr-only">Diagram color palette</span>
+          <select
+            aria-label="Diagram color palette"
+            value={mermaidPalette}
+            onChange={(e) => onChangeMermaidPalette(e.target.value as MermaidPalette)}
+            className="bg-transparent text-[11px] font-medium text-[#141413] dark:text-[#F8FAFC] focus:outline-none cursor-pointer pr-0.5"
+          >
+            {PALETTE_OPTIONS.map((opt) => (
+              <option
+                key={opt.id}
+                value={opt.id}
+                className="bg-white dark:bg-[#141820] text-[#141413] dark:text-[#ECEFF4]"
+              >
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
         {showSyncToggle && (
           <button
             type="button"
@@ -104,7 +140,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
         )}
       </div>
 
-      {/* Right: Quiet Unboxed Document Metadata (single-line, never wraps) */}
+      {/* Right: Quiet Unboxed Document Metadata */}
       <div
         className={`items-center gap-2 text-[11px] text-[#63635E] dark:text-[#94A3B8] tabular-nums whitespace-nowrap shrink-0 ${
           showSyncToggle ? 'hidden 2xl:flex' : 'hidden md:flex'

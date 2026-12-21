@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import hljs from 'highlight.js/lib/core';
 import rust from 'highlight.js/lib/languages/rust';
 import typescript from 'highlight.js/lib/languages/typescript';
@@ -12,6 +12,8 @@ import markdown from 'highlight.js/lib/languages/markdown';
 import python from 'highlight.js/lib/languages/python';
 import yaml from 'highlight.js/lib/languages/yaml';
 import { Check, Copy } from 'lucide-react';
+
+const COPY_FEEDBACK_MS = 1800;
 
 hljs.registerLanguage('rust', rust);
 hljs.registerLanguage('rs', rust);
@@ -44,6 +46,15 @@ interface CodeBlockProps {
 
 export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code, line }) => {
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const highlightedHtml = useMemo(() => {
     const lang = language.trim().toLowerCase();
@@ -61,7 +72,10 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code, line }) =>
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
     } catch {
       // Clipboard unavailable
     }
@@ -73,9 +87,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code, line }) =>
       className="my-6 rounded-xl border border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#11161F] overflow-hidden"
     >
       <div className="flex items-center justify-between px-4 py-2 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#F0F0EC]/70 dark:bg-[#141820] text-xs text-[#63635E] dark:text-[#94A3B8]">
-        <span className="font-mono font-medium lowercase">
-          {language || 'plain text'}
-        </span>
+        <span className="font-mono font-medium lowercase">{language || 'plain text'}</span>
         <button
           type="button"
           onClick={handleCopy}
