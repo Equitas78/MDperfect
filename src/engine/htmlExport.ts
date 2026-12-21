@@ -108,6 +108,17 @@ function renderBlockHtml(block: BlockNode): string {
 }
 
 export function exportStandaloneHtml(title: string, ast: DocumentAst): string {
+  const frontmatterHtml =
+    ast.frontmatter.length > 0
+      ? `<header class="frontmatter">${ast.frontmatter
+          .map((entry) => {
+            const val = Array.isArray(entry.value)
+              ? entry.value.map(escapeHtml).join(', ')
+              : escapeHtml(entry.value);
+            return `<div><strong>${escapeHtml(entry.key)}:</strong> ${val}</div>`;
+          })
+          .join('')}</header>\n`
+      : '';
   const body = ast.blocks.map(renderBlockHtml).join('\n');
   return `<!doctype html>
 <html lang="en">
@@ -117,6 +128,7 @@ export function exportStandaloneHtml(title: string, ast: DocumentAst): string {
   <title>${escapeHtml(title)}</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.65; color: #141413; background: #fafaf9; max-width: 1040px; margin: 0 auto; padding: 48px 32px; }
+    header.frontmatter { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 24px; padding: 14px 18px; border: 1px solid #e5e5e1; border-radius: 10px; background: #f4f4f2; font-size: 0.875rem; }
     pre { background: #f4f4f2; border: 1px solid #e5e5e1; border-radius: 8px; padding: 16px; overflow-x: auto; }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
     table { width: 100%; border-collapse: collapse; margin: 24px 0; }
@@ -126,7 +138,7 @@ export function exportStandaloneHtml(title: string, ast: DocumentAst): string {
   </style>
 </head>
 <body>
-${body}
+${frontmatterHtml}${body}
 </body>
 </html>`;
 }

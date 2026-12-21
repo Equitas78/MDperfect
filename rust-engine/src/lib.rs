@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod frontmatter;
 mod inline;
 pub mod parser;
 pub mod sanitize;
@@ -7,7 +8,8 @@ pub mod tasks;
 use wasm_bindgen::prelude::*;
 
 pub use ast::{
-    BlockNode, DocumentAst, DocumentStats, FootnoteDef, InlineNode, ListItemNode, OutlineItem,
+    BlockNode, DocumentAst, DocumentStats, FootnoteDef, FrontmatterEntry, FrontmatterValue,
+    InlineNode, ListItemNode, OutlineItem,
 };
 pub use parser::parse_markdown_ast;
 pub use sanitize::{sanitize_css_color, sanitize_href};

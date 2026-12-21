@@ -7,12 +7,14 @@ import { OutlinePanel } from './OutlinePanel';
 interface WorkspaceSidebarProps {
   documents: MarkdownDocument[];
   activeDocId: string;
+  linkedDocIds: Set<string>;
   outline: OutlineItem[];
   onSelectDoc: (id: string) => void;
   onCreateDoc: () => void;
   onRenameDoc: (id: string, title: string, filename: string) => void;
   onDeleteDoc: (id: string) => void;
   onImportFile: (filename: string, content: string) => void;
+  onOpenLocalFile: () => Promise<'opened' | 'cancelled' | 'fallback'>;
   onJumpToHeading: (item: OutlineItem) => void;
   onResetSamples: () => void;
   onCloseMobile?: () => void;
@@ -21,12 +23,14 @@ interface WorkspaceSidebarProps {
 export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   documents,
   activeDocId,
+  linkedDocIds,
   outline,
   onSelectDoc,
   onCreateDoc,
   onRenameDoc,
   onDeleteDoc,
   onImportFile,
+  onOpenLocalFile,
   onJumpToHeading,
   onResetSamples,
   onCloseMobile,
@@ -73,6 +77,15 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     const text = await file.text();
     onImportFile(file.name, text);
     e.target.value = '';
+  };
+
+  const handleOpenClick = async () => {
+    const result = await onOpenLocalFile();
+    if (result === 'fallback') {
+      fileInputRef.current?.click();
+    } else if (result === 'opened') {
+      onCloseMobile?.();
+    }
   };
 
   return (
@@ -125,9 +138,9 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => void handleOpenClick()}
                 aria-label="Open local Markdown file"
-                title="Open .md file"
+                title="Open .md file from disk (auto-saves when supported)"
                 className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#3F3F3C] dark:text-[#CBD5E1] hover:bg-[#FAFAF9] dark:hover:bg-[#1E2532] transition-colors whitespace-nowrap shrink-0"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
@@ -170,6 +183,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   key={doc.id}
                   doc={doc}
                   isActive={doc.id === activeDocId}
+                  isDiskLinked={linkedDocIds.has(doc.id)}
                   isEditing={editingId === doc.id}
                   draftTitle={draftTitle}
                   isConfirmingDelete={confirmDeleteId === doc.id}

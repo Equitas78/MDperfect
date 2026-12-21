@@ -8,6 +8,7 @@ import type {
   ThemeMode,
 } from '../../engine/types';
 import { renderBlock } from './BlockRenderer';
+import { FrontmatterCard } from './FrontmatterCard';
 
 const READING_WIDTH_CLASSES: Record<ReadingWidth, string> = {
   standard: 'max-w-[74ch]',
@@ -60,7 +61,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
       <article
         className={`mx-auto w-full px-6 sm:px-10 lg:px-14 py-9 sm:py-12 transition-[max-width] duration-200 ${widthClass} ${bodyFontClass}`}
       >
-        {ast.blocks.length === 0 ? (
+        {ast.frontmatter.length === 0 && ast.blocks.length === 0 ? (
           <div className="py-20 text-center max-w-md mx-auto">
             <div className="mx-auto mb-4 w-11 h-11 rounded-xl border border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#141820] flex items-center justify-center text-[#63635E] dark:text-[#94A3B8]">
               <FileText className="w-5 h-5" />
@@ -83,7 +84,10 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
             )}
           </div>
         ) : (
-          ast.blocks.map((block, idx) => renderBlock(block, `blk-${idx}-${block.line}`, blockCtx))
+          <>
+            <FrontmatterCard entries={ast.frontmatter} />
+            {ast.blocks.map((block, idx) => renderBlock(block, `blk-${idx}-${block.line}`, blockCtx))}
+          </>
         )}
       </article>
     </div>

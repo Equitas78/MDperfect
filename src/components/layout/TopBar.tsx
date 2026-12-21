@@ -1,16 +1,19 @@
 import React from 'react';
-import { BookOpen, Columns2, Moon, PanelLeft, PenLine, Sun } from 'lucide-react';
+import { BookOpen, Check, Columns2, Layers, Moon, PanelLeft, PenLine, Save, Sun } from 'lucide-react';
 import type { ThemeMode, ViewMode } from '../../engine/types';
+import type { DiskSyncStatus } from '../../utils/localFileBridge';
 import { ExportMenu } from './ExportMenu';
 
 interface TopBarProps {
   filename: string;
+  diskStatus: DiskSyncStatus;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   viewMode: ViewMode;
   onChangeViewMode: (mode: ViewMode) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onSaveToDisk: () => void;
   onExportMarkdown: () => void;
   onExportHtml: () => void;
   onPrint: () => void;
@@ -18,16 +21,34 @@ interface TopBarProps {
 
 export const TopBar: React.FC<TopBarProps> = ({
   filename,
+  diskStatus,
   sidebarOpen,
   onToggleSidebar,
   viewMode,
   onChangeViewMode,
   theme,
   onToggleTheme,
+  onSaveToDisk,
   onExportMarkdown,
   onExportHtml,
   onPrint,
 }) => {
+  const saveLabel =
+    diskStatus === 'saving'
+      ? 'Saving…'
+      : diskStatus === 'saved'
+        ? 'Saved'
+        : diskStatus === 'error'
+          ? 'Retry save'
+          : 'Save';
+
+  const saveTitle =
+    diskStatus === 'saved'
+      ? 'Auto-saving to local file on disk (Ctrl/Cmd + S to save now)'
+      : diskStatus === 'saving'
+        ? 'Writing changes to local disk file…'
+        : 'Save & link to local .md file for auto-save (Ctrl/Cmd + S)';
+
   return (
     <header className="no-print h-[52px] shrink-0 flex items-center justify-between gap-2 sm:gap-6 px-2.5 sm:px-4 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#FAFAF9] dark:bg-[#0E1116]">
       {/* Zone 1: Sidebar Toggle + Wordmark + Active File Breadcrumb */}
@@ -103,10 +124,44 @@ export const TopBar: React.FC<TopBarProps> = ({
           <PenLine className="w-3.5 h-3.5" />
           <span>Write</span>
         </button>
+        <button
+          type="button"
+          onClick={() => onChangeViewMode('harness')}
+          aria-pressed={viewMode === 'harness'}
+          className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            viewMode === 'harness'
+              ? 'bg-white dark:bg-[#212A3A] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
+              : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>Harness</span>
+        </button>
       </nav>
 
-      {/* Zone 3: Theme Toggle + Primary Export Action */}
+      {/* Zone 3: Save to Disk + Theme Toggle + Export */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onSaveToDisk}
+          aria-label="Save to local file"
+          title={saveTitle}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+            diskStatus === 'saved'
+              ? 'border-emerald-300/80 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+              : diskStatus === 'error'
+                ? 'border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
+                : 'border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#3F3F3C] dark:text-[#CBD5E1] hover:bg-[#F4F4F2] dark:hover:bg-[#1E2532]'
+          }`}
+        >
+          {diskStatus === 'saved' ? (
+            <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+          ) : (
+            <Save className="w-3.5 h-3.5" />
+          )}
+          <span className="hidden lg:inline">{saveLabel}</span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleTheme}

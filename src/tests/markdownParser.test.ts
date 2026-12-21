@@ -172,3 +172,54 @@ test('preserves snake_case identifiers without accidental italic parsing', () =>
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0].type, 'text');
 });
+
+test('parses YAML frontmatter, preserves exact body line offsets, and exports frontmatter header', () => {
+  const md = [
+    '---',
+    '# Metadata comment',
+    'status: "Active RFC"',
+    'owner: Core Architecture',
+    'tags: [rust-wasm, mermaid, local-files]',
+    'reviewers:',
+    '  - Alice',
+    '  - "Bob"',
+    '---',
+    '',
+    '# Spec Title',
+    '- [ ] Verify offset checkbox',
+  ].join('\n');
+
+  const ast = parseMarkdown(md);
+  assert.deepEqual(ast.frontmatter, [
+    { key: 'status', value: 'Active RFC' },
+    { key: 'owner', value: 'Core Architecture' },
+    { key: 'tags', value: ['rust-wasm', 'mermaid', 'local-files'] },
+    { key: 'reviewers', value: ['Alice', 'Bob'] },
+  ]);
+
+  // Line 11 is "# Spec Title" (1-indexed), line 12 is the task item
+  assert.equal(ast.outline.length, 1);
+  assert.equal(ast.outline[0].line, 11);
+
+  const listBlock = ast.blocks.find((b) => b.type === 'list');
+  assert.ok(listBlock && listBlock.type === 'list');
+  assert.equal(listBlock.items[0].line, 12);
+
+  const toggled = toggleTaskLine(md, 12);
+  assert.equal(toggled.split('\n')[11], '- [x] Verify offset checkbox');
+  assert.equal(toggled.split('\n')[2], 'status: "Active RFC"');
+
+  const html = exportStandaloneHtml('Spec', ast);
+  assert.ok(html.includes('<header class="frontmatter">'));
+  assert.ok(html.includes('Active RFC'));
+  assert.ok(html.includes('rust-wasm'));
+});
+
+test('does not misclassify an unclosed leading thematic break as YAML frontmatter', () => {
+  const md = ['---', '# Heading after rule', 'Some prose here.'].join('\n');
+  const ast = parseMarkdown(md);
+  assert.deepEqual(ast.frontmatter, []);
+  assert.equal(ast.blocks[0].type, 'thematicBreak');
+  assert.equal(ast.outline[0].line, 2);
+});
+

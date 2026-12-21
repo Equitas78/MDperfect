@@ -1,0 +1,10 @@
+id: unit-tests
+kind: command
+description: Run deterministic unit tests for harness core and parser engine
+run: npx tsx --test harness/tests/*.test.ts src/tests/*.test.ts
+when: [on_phase_complete, on_plan_complete]
+blocking: true
+timeout_sec: 90
+applies_to:
+  - src/**/*.ts
+  - harness/**/*.ts

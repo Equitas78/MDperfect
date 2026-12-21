@@ -1,0 +1,14 @@
+id: legacy
+label: Legacy / Small-Context Coding Agent
+tier: legacy
+skill_layers: [invariants, guidance, scaffolding]
+context:
+  include_mermaid: true
+  include_completed_phases: false
+  max_skill_tokens: 4500
+execution:
+  require_approval_before_edit: true
+  max_active_tasks: 1
+  enforce_gates_at: [on_edit, on_phase_complete, on_plan_complete]
+extra_gates:
+  - diff-budget-small

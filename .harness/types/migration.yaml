@@ -1,0 +1,20 @@
+kind: migration
+description: Data or schema migration requiring rollback safety and explicit human approval
+allowed_children: []
+default_skills:
+  - typescript-strict
+default_gates:
+  - typecheck
+  - unit-tests
+  - path-boundary
+  - human-approval
+required_sections:
+  - "## Rollback Plan"
+custom_fields:
+  downtime:
+    type: enum
+    values: [none, maintenance]
+    required: true
+  reversible:
+    type: boolean
+    required: true

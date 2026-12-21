@@ -1,0 +1,17 @@
+kind: bugfix
+description: Defect fix requiring explicit reproduction and root-cause analysis
+allowed_children: []
+default_skills:
+  - typescript-strict
+default_gates:
+  - typecheck
+  - unit-tests
+  - path-boundary
+required_sections:
+  - "## Reproduction"
+  - "## Root Cause"
+custom_fields:
+  severity:
+    type: enum
+    values: [low, medium, high, critical]
+    required: true

@@ -1,0 +1,8 @@
+id: diff-budget-small
+kind: diff_budget
+description: Cap diff size per edit cycle to prevent uncontrolled refactors on weaker agents
+when: [on_edit]
+blocking: true
+max_files: 4
+max_lines_changed: 250
+timeout_sec: 15

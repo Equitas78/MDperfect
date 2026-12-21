@@ -1,0 +1,17 @@
+schema_version: 1
+project: md-perfect
+active_plan: plans/001b-resolver-feature.md
+default_profile: frontier
+
+adapters:
+  mcp:
+    enabled: true
+  cursor_rules:
+    enabled: true
+    output_dir: .cursor/rules
+  agents_md:
+    enabled: true
+    output_file: AGENTS.md
+  claude_md:
+    enabled: false
+    output_file: CLAUDE.md

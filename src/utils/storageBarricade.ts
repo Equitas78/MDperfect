@@ -32,6 +32,7 @@ export interface WorkspacePreferences {
   mermaidPalette: MermaidPalette;
   sidebarOpen: boolean;
   syncScroll: boolean;
+  pinnedToc: boolean;
   splitRatio: number;
 }
 
@@ -43,11 +44,12 @@ export const DEFAULT_PREFERENCES: WorkspacePreferences = {
   mermaidPalette: 'cobalt',
   sidebarOpen: true,
   syncScroll: true,
+  pinnedToc: true,
   splitRatio: SPLIT_BOUNDS.defaultRatio,
 };
 
 const VALID_THEMES: ReadonlySet<ThemeMode> = new Set(['light', 'dark']);
-const VALID_VIEW_MODES: ReadonlySet<ViewMode> = new Set(['split', 'read', 'write']);
+const VALID_VIEW_MODES: ReadonlySet<ViewMode> = new Set(['split', 'read', 'write', 'harness']);
 const VALID_READING_WIDTHS: ReadonlySet<ReadingWidth> = new Set(['standard', 'wide', 'full']);
 const VALID_READER_FONTS: ReadonlySet<ReaderFont> = new Set(['sans', 'serif']);
 const VALID_MERMAID_PALETTES: ReadonlySet<MermaidPalette> = new Set([
@@ -98,6 +100,8 @@ export function sanitizePreferences(raw: unknown): WorkspacePreferences {
       typeof obj.sidebarOpen === 'boolean' ? obj.sidebarOpen : DEFAULT_PREFERENCES.sidebarOpen,
     syncScroll:
       typeof obj.syncScroll === 'boolean' ? obj.syncScroll : DEFAULT_PREFERENCES.syncScroll,
+    pinnedToc:
+      typeof obj.pinnedToc === 'boolean' ? obj.pinnedToc : DEFAULT_PREFERENCES.pinnedToc,
     splitRatio:
       typeof obj.splitRatio === 'number'
         ? clampSplitRatio(obj.splitRatio)

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link2, Palette, Unlink2 } from 'lucide-react';
+import { Link2, ListTree, Palette, Unlink2 } from 'lucide-react';
 import type { DocumentStats, MermaidPalette, ReaderFont, ReadingWidth } from '../../engine/types';
 
 interface ReaderControlBarProps {
@@ -12,6 +12,9 @@ interface ReaderControlBarProps {
   showSyncToggle: boolean;
   syncScroll: boolean;
   onToggleSyncScroll: () => void;
+  showTocToggle: boolean;
+  pinnedToc: boolean;
+  onTogglePinnedToc: () => void;
   stats: DocumentStats;
 }
 
@@ -38,11 +41,14 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
   showSyncToggle,
   syncScroll,
   onToggleSyncScroll,
+  showTocToggle,
+  pinnedToc,
+  onTogglePinnedToc,
   stats,
 }) => {
   return (
     <div className="no-print h-[44px] shrink-0 flex items-center justify-between gap-2.5 px-3.5 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#12161F] text-xs overflow-x-auto">
-      {/* Left: Wide-Screen Measure, Font & Diagram Palette Controls */}
+      {/* Left: Wide-Screen Measure, Font, Palette, Sync & TOC Controls */}
       <div className="flex items-center gap-2 shrink-0">
         <div
           role="group"
@@ -136,6 +142,24 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
           >
             {syncScroll ? <Link2 className="w-3.5 h-3.5" /> : <Unlink2 className="w-3.5 h-3.5" />}
             <span className="hidden xl:inline">Sync</span>
+          </button>
+        )}
+
+        {showTocToggle && (
+          <button
+            type="button"
+            onClick={onTogglePinnedToc}
+            aria-pressed={pinnedToc}
+            aria-label="Toggle right table of contents"
+            title={pinnedToc ? 'Hide right table of contents' : 'Show right table of contents'}
+            className={`hidden lg:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              pinnedToc
+                ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
+                : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
+            }`}
+          >
+            <ListTree className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">TOC</span>
           </button>
         )}
       </div>

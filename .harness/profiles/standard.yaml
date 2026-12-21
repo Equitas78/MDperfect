@@ -1,0 +1,13 @@
+id: standard
+label: Standard Coding Agent
+tier: standard
+skill_layers: [invariants, guidance]
+context:
+  include_mermaid: true
+  include_completed_phases: false
+  max_skill_tokens: 3200
+execution:
+  require_approval_before_edit: false
+  max_active_tasks: 2
+  enforce_gates_at: [on_phase_complete, on_plan_complete]
+extra_gates: []

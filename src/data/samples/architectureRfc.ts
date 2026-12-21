@@ -5,7 +5,15 @@ export const ARCHITECTURE_RFC_DOC: MarkdownDocument = {
   title: 'Rust Engine & Cursor Plugin RFC',
   filename: 'architecture-rfc.md',
   updatedAt: 1766260800000,
-  content: `# MD Perfect: Rust Markdown Engine & Cursor Architecture
+  content: `---
+status: Active RFC
+owner: Core Architecture
+target: Windows Desktop & Cursor Plugin
+updated: 2026-12-21
+tags: [rust-wasm, wide-screen, mermaid, local-files]
+---
+
+# MD Perfect: Rust Markdown Engine & Cursor Architecture
 
 MD Perfect is built to solve two daily frustrations when reading technical specifications: cramped narrow preview panes on wide monitors and brittle Mermaid chart rendering that breaks while you type.
 

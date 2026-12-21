@@ -1,8 +1,23 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum FrontmatterValue {
+    Scalar(String),
+    List(Vec<String>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FrontmatterEntry {
+    pub key: String,
+    pub value: FrontmatterValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentAst {
+    pub frontmatter: Vec<FrontmatterEntry>,
     pub blocks: Vec<BlockNode>,
     pub outline: Vec<OutlineItem>,
     pub stats: DocumentStats,

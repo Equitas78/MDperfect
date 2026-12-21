@@ -1,0 +1,11 @@
+id: typecheck
+kind: command
+description: Verify strict TypeScript compilation across app and harness
+run: npm run lint
+when: [on_phase_complete, on_plan_complete]
+blocking: true
+timeout_sec: 60
+applies_to:
+  - src/**/*.ts
+  - src/**/*.tsx
+  - harness/**/*.ts

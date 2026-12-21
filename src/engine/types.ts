@@ -107,7 +107,13 @@ export interface DocumentStats {
   tasksDone: number;
 }
 
+export interface FrontmatterEntry {
+  key: string;
+  value: string | string[];
+}
+
 export interface DocumentAst {
+  frontmatter: FrontmatterEntry[];
   blocks: BlockNode[];
   outline: OutlineItem[];
   stats: DocumentStats;
@@ -122,7 +128,7 @@ export interface MarkdownDocument {
   updatedAt: number;
 }
 
-export type ViewMode = 'split' | 'read' | 'write';
+export type ViewMode = 'split' | 'read' | 'write' | 'harness';
 export type ReadingWidth = 'standard' | 'wide' | 'full';
 export type ReaderFont = 'sans' | 'serif';
 export type ThemeMode = 'light' | 'dark';

@@ -1,0 +1,6 @@
+id: path-boundary
+kind: path_boundary
+description: Enforce active plan scope.allow and scope.deny glob boundaries
+when: [on_edit, on_phase_complete, on_plan_complete]
+blocking: true
+timeout_sec: 15

@@ -1,0 +1,14 @@
+kind: spike
+description: Time-boxed technical investigation with explicit findings and recommendation
+allowed_children: []
+default_skills: []
+default_gates:
+  - path-boundary
+required_sections:
+  - "## Findings"
+  - "## Recommendation"
+custom_fields:
+  timebox_hours:
+    type: number
+    required: true
+    description: Maximum time budget for the spike

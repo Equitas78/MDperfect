@@ -1,11 +1,13 @@
-import React from 'react';
-import { Check, Pencil, Trash2, X } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Check, HardDrive, Pencil, Trash2, X } from 'lucide-react';
 import type { MarkdownDocument } from '../../engine/types';
+import { extractFrontmatter } from '../../engine/parser/frontmatterParser';
 import { countWords } from '../../utils/textUtils';
 
 interface DocumentListItemProps {
   doc: MarkdownDocument;
   isActive: boolean;
+  isDiskLinked?: boolean;
   isEditing: boolean;
   draftTitle: string;
   isConfirmingDelete: boolean;
@@ -23,6 +25,7 @@ interface DocumentListItemProps {
 export const DocumentListItem: React.FC<DocumentListItemProps> = ({
   doc,
   isActive,
+  isDiskLinked = false,
   isEditing,
   draftTitle,
   isConfirmingDelete,
@@ -36,6 +39,13 @@ export const DocumentListItem: React.FC<DocumentListItemProps> = ({
   onConfirmDelete,
   onCancelDelete,
 }) => {
+  const bodyWordCount = useMemo(() => {
+    const lines = doc.content.replace(/\r\n?/g, '\n').split('\n');
+    const { bodyStartIndex } = extractFrontmatter(lines);
+    const body = bodyStartIndex > 0 ? lines.slice(bodyStartIndex).join('\n') : doc.content;
+    return countWords(body);
+  }, [doc.content]);
+
   return (
     <div
       className={`group rounded-lg transition-colors ${
@@ -88,9 +98,15 @@ export const DocumentListItem: React.FC<DocumentListItemProps> = ({
               {doc.title}
             </div>
             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#787872] dark:text-[#7D8590] font-mono tabular-nums truncate">
+              {isDiskLinked && (
+                <HardDrive
+                  className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0"
+                  aria-label="Linked to local disk file"
+                />
+              )}
               <span className="truncate">{doc.filename}</span>
               <span aria-hidden="true">·</span>
-              <span className="shrink-0">{countWords(doc.content)}w</span>
+              <span className="shrink-0">{bodyWordCount}w</span>
             </div>
           </button>
 

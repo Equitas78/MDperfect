@@ -1,5 +1,6 @@
 import type { BlockNode, CalloutVariant, DocumentAst, FootnoteDef, OutlineItem } from '../types';
 import { countWords, WORDS_PER_MINUTE } from '../../utils/textUtils';
+import { extractFrontmatter } from './frontmatterParser';
 import { parseInline } from './inlineParser';
 import { matchListLine, parseList } from './listParser';
 import { flattenInlineText, slugifyHeading } from './sanitize';
@@ -203,6 +204,8 @@ function parseBlocks(lines: string[], baseLineOffset: number, ctx: ParseContext)
 export function parseMarkdown(source: string): DocumentAst {
   const normalized = source.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
+  const { entries: frontmatter, bodyStartIndex } = extractFrontmatter(lines);
+  const bodyLines = bodyStartIndex > 0 ? lines.slice(bodyStartIndex) : lines;
 
   const ctx: ParseContext = {
     outline: [],
@@ -214,7 +217,7 @@ export function parseMarkdown(source: string): DocumentAst {
     tasksDone: 0,
   };
 
-  const blocks = parseBlocks(lines, 0, ctx);
+  const blocks = parseBlocks(bodyLines, bodyStartIndex, ctx);
 
   if (ctx.footnotes.length > 0) {
     blocks.push({
@@ -224,11 +227,12 @@ export function parseMarkdown(source: string): DocumentAst {
     });
   }
 
-  const words = countWords(normalized);
+  const words = countWords(bodyLines.join('\n'));
   const chars = normalized.length;
   const readingMinutes = words === 0 ? 0 : Math.max(1, Math.ceil(words / WORDS_PER_MINUTE));
 
   return {
+    frontmatter,
     blocks,
     outline: ctx.outline,
     stats: {

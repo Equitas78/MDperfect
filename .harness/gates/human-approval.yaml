@@ -1,0 +1,6 @@
+id: human-approval
+kind: human_approval
+description: Requires explicit human sign-off recorded via harness approve
+when: [on_phase_complete, on_plan_complete]
+blocking: true
+timeout_sec: 5

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   initMarkdownEngine,
   parseDocument,
@@ -8,6 +8,13 @@ import { exportStandaloneHtml } from '../engine/htmlExport';
 import type { MarkdownDocument, OutlineItem, ViewMode } from '../engine/types';
 import { SEED_DOCUMENTS } from '../data/seedDocuments';
 import { downloadTextFile } from '../utils/browserDownload';
+import {
+  pickLocalMarkdownFile,
+  saveAsLocalMarkdownFile,
+  writeToLocalFileHandle,
+  type DiskSyncStatus,
+  type LocalFileHandle,
+} from '../utils/localFileBridge';
 import {
   NARROW_BREAKPOINT_PX,
   STORAGE_KEYS,
@@ -25,6 +32,7 @@ import {
 
 const EDITOR_LINE_HEIGHT_PX = 24;
 const JUMP_SCROLL_CONTEXT_LINES = 2;
+const AUTO_SAVE_DEBOUNCE_MS = 650;
 
 interface UseWorkspaceStateOptions {
   editorRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -33,7 +41,8 @@ interface UseWorkspaceStateOptions {
 
 /**
  * Central workspace state controller: manages documents, active selection,
- * persisted UI preferences, responsive breakpoint, AST parsing, and export actions.
+ * persisted UI preferences, local disk file handles & auto-save, AST parsing,
+ * and export actions.
  */
 export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOptions) {
   const [documents, setDocuments] = useState<MarkdownDocument[]>(() =>
@@ -47,7 +56,11 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     typeof window !== 'undefined' ? window.innerWidth < NARROW_BREAKPOINT_PX : false,
   );
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [diskStatusByDoc, setDiskStatusByDoc] = useState<Record<string, DiskSyncStatus>>({});
   const [, setEngineVersion] = useState(0);
+
+  const fileHandlesRef = useRef<Map<string, LocalFileHandle>>(new Map());
+  const autoSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     void initMarkdownEngine().then((kind) => {
@@ -61,6 +74,14 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     const handleResize = () => setIsNarrow(window.innerWidth < NARROW_BREAKPOINT_PX);
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -84,6 +105,18 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     [documents, activeDocId],
   );
 
+  const activeDiskStatus: DiskSyncStatus = activeDoc
+    ? (diskStatusByDoc[activeDoc.id] ?? 'unlinked')
+    : 'unlinked';
+
+  const linkedDocIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const [id, status] of Object.entries(diskStatusByDoc)) {
+      if (status !== 'unlinked') set.add(id);
+    }
+    return set;
+  }, [diskStatusByDoc]);
+
   const effectiveViewMode: ViewMode =
     isNarrow && prefs.viewMode === 'split' ? 'read' : prefs.viewMode;
 
@@ -96,6 +129,21 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     [],
   );
 
+  const scheduleAutoSave = useCallback((docId: string, nextContent: string) => {
+    const handle = fileHandlesRef.current.get(docId);
+    if (!handle) return;
+
+    setDiskStatusByDoc((prev) => ({ ...prev, [docId]: 'saving' }));
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      void writeToLocalFileHandle(handle, nextContent).then((ok) => {
+        setDiskStatusByDoc((prev) => ({ ...prev, [docId]: ok ? 'saved' : 'error' }));
+      });
+    }, AUTO_SAVE_DEBOUNCE_MS);
+  }, []);
+
   const handleUpdateContent = useCallback(
     (nextContent: string) => {
       if (!activeDoc) return;
@@ -105,8 +153,9 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
           doc.id === targetId ? { ...doc, content: nextContent, updatedAt: Date.now() } : doc,
         ),
       );
+      scheduleAutoSave(targetId, nextContent);
     },
-    [activeDoc],
+    [activeDoc, scheduleAutoSave],
   );
 
   const handleToggleTask = useCallback(
@@ -149,6 +198,12 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       if (documents.length <= 1) return;
       const remaining = documents.filter((doc) => doc.id !== id);
       if (remaining.length === 0) return;
+      fileHandlesRef.current.delete(id);
+      setDiskStatusByDoc((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       setDocuments(remaining);
       if (activeDocId === id) {
         setActiveDocId(remaining[0].id);
@@ -157,20 +212,79 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     [documents, activeDocId],
   );
 
-  const handleImportFile = useCallback((filename: string, content: string) => {
-    const id = createDocumentId('doc-import');
-    const imported: MarkdownDocument = {
-      id,
-      title: deriveTitleFromFilename(filename),
-      filename: normalizeMarkdownFilename(filename),
-      content,
-      updatedAt: Date.now(),
-    };
-    setDocuments((prev) => [imported, ...prev]);
-    setActiveDocId(id);
-  }, []);
+  const handleImportFile = useCallback(
+    (filename: string, content: string, handle?: LocalFileHandle) => {
+      const id = createDocumentId('doc-import');
+      const imported: MarkdownDocument = {
+        id,
+        title: deriveTitleFromFilename(filename),
+        filename: normalizeMarkdownFilename(filename),
+        content,
+        updatedAt: Date.now(),
+      };
+      if (handle) {
+        fileHandlesRef.current.set(id, handle);
+        setDiskStatusByDoc((prev) => ({ ...prev, [id]: 'saved' }));
+      }
+      setDocuments((prev) => [imported, ...prev]);
+      setActiveDocId(id);
+    },
+    [],
+  );
+
+  const handleOpenLocalFile = useCallback(async (): Promise<'opened' | 'cancelled' | 'fallback'> => {
+    const picked = await pickLocalMarkdownFile();
+    if (picked === 'cancelled') return 'cancelled';
+    if (picked === 'unsupported') return 'fallback';
+    handleImportFile(picked.filename, picked.content, picked.handle);
+    return 'opened';
+  }, [handleImportFile]);
+
+  const handleExportMarkdown = useCallback(() => {
+    if (!activeDoc) return;
+    downloadTextFile(activeDoc.filename, activeDoc.content, 'text/markdown;charset=utf-8');
+  }, [activeDoc]);
+
+  const handleSaveToDisk = useCallback(async () => {
+    if (!activeDoc) return;
+    const existingHandle = fileHandlesRef.current.get(activeDoc.id);
+
+    if (existingHandle) {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+      setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: 'saving' }));
+      const ok = await writeToLocalFileHandle(existingHandle, activeDoc.content);
+      setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: ok ? 'saved' : 'error' }));
+      return;
+    }
+
+    const saved = await saveAsLocalMarkdownFile(activeDoc.filename, activeDoc.content);
+    if (saved === 'cancelled') return;
+    if (saved === 'unsupported') {
+      handleExportMarkdown();
+      return;
+    }
+
+    fileHandlesRef.current.set(activeDoc.id, saved.handle);
+    setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: 'saved' }));
+    setDocuments((prev) =>
+      prev.map((doc) =>
+        doc.id === activeDoc.id
+          ? {
+              ...doc,
+              filename: normalizeMarkdownFilename(saved.filename),
+              title: deriveTitleFromFilename(saved.filename),
+              updatedAt: Date.now(),
+            }
+          : doc,
+      ),
+    );
+  }, [activeDoc, handleExportMarkdown]);
 
   const handleResetSamples = useCallback(() => {
+    fileHandlesRef.current.clear();
+    setDiskStatusByDoc({});
     setDocuments(SEED_DOCUMENTS);
     setActiveDocId(SEED_DOCUMENTS[0].id);
   }, []);
@@ -192,11 +306,6 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     },
     [editorRef, previewRef],
   );
-
-  const handleExportMarkdown = useCallback(() => {
-    if (!activeDoc) return;
-    downloadTextFile(activeDoc.filename, activeDoc.content, 'text/markdown;charset=utf-8');
-  }, [activeDoc]);
 
   const handleExportHtml = useCallback(() => {
     if (!activeDoc) return;
@@ -225,12 +334,16 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     setMobileDrawerOpen,
     effectiveViewMode,
     ast,
+    activeDiskStatus,
+    linkedDocIds,
     handleUpdateContent,
     handleToggleTask,
     handleCreateDoc,
     handleRenameDoc,
     handleDeleteDoc,
     handleImportFile,
+    handleOpenLocalFile,
+    handleSaveToDisk,
     handleResetSamples,
     handleJumpToHeading,
     handleExportMarkdown,

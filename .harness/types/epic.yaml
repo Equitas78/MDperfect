@@ -1,0 +1,12 @@
+kind: epic
+description: Parent initiative coordinating typed child subplans in a dependency DAG
+allowed_children: [spike, feature, bugfix, migration]
+default_skills: []
+default_gates: []
+required_sections:
+  - "## Goal"
+custom_fields:
+  owner:
+    type: string
+    required: true
+    description: Team or individual owning the epic

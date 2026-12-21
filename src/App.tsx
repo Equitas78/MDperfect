@@ -6,6 +6,8 @@ import { WorkspaceSidebar } from './components/sidebar/WorkspaceSidebar';
 import { MarkdownEditor } from './components/editor/MarkdownEditor';
 import { MarkdownPreview } from './components/preview/MarkdownPreview';
 import { ReaderControlBar } from './components/preview/ReaderControlBar';
+import { TableOfContentsRail } from './components/preview/TableOfContentsRail';
+import { HarnessCockpit } from './components/harness/HarnessCockpit';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSplitResize } from './hooks/useSplitResize';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
@@ -36,20 +38,30 @@ export default function App() {
   const sharedSidebarProps = {
     documents: ws.documents,
     activeDocId: ws.activeDoc?.id ?? '',
+    linkedDocIds: ws.linkedDocIds,
     outline: ws.ast.outline,
     onSelectDoc: ws.setActiveDocId,
     onCreateDoc: ws.handleCreateDoc,
     onRenameDoc: ws.handleRenameDoc,
     onDeleteDoc: ws.handleDeleteDoc,
     onImportFile: ws.handleImportFile,
+    onOpenLocalFile: ws.handleOpenLocalFile,
     onJumpToHeading: ws.handleJumpToHeading,
     onResetSamples: ws.handleResetSamples,
   };
+
+  const tocVisibilityClass =
+    ws.effectiveViewMode === 'read'
+      ? 'hidden lg:flex'
+      : ws.prefs.sidebarOpen
+        ? 'hidden 2xl:flex'
+        : 'hidden xl:flex';
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#FAFAF9] dark:bg-[#0E1116] text-[#141413] dark:text-[#ECEFF4]">
       <TopBar
         filename={ws.activeDoc?.filename ?? 'untitled.md'}
+        diskStatus={ws.activeDiskStatus}
         sidebarOpen={ws.isNarrow ? ws.mobileDrawerOpen : ws.prefs.sidebarOpen}
         onToggleSidebar={ws.handleToggleSidebar}
         viewMode={ws.effectiveViewMode}
@@ -58,13 +70,16 @@ export default function App() {
         onToggleTheme={() =>
           ws.updatePref('theme', ws.prefs.theme === 'dark' ? 'light' : 'dark')
         }
+        onSaveToDisk={() => void ws.handleSaveToDisk()}
         onExportMarkdown={ws.handleExportMarkdown}
         onExportHtml={ws.handleExportHtml}
         onPrint={() => window.print()}
       />
 
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
-        {!ws.isNarrow && ws.prefs.sidebarOpen && <WorkspaceSidebar {...sharedSidebarProps} />}
+        {ws.effectiveViewMode !== 'harness' && !ws.isNarrow && ws.prefs.sidebarOpen && (
+          <WorkspaceSidebar {...sharedSidebarProps} />
+        )}
 
         {ws.isNarrow && ws.mobileDrawerOpen && (
           <div className="fixed inset-0 z-40 flex">
@@ -105,6 +120,7 @@ export default function App() {
                 content={ws.activeDoc?.content ?? ''}
                 onChange={ws.handleUpdateContent}
                 onImportFile={ws.handleImportFile}
+                onSaveToDisk={() => void ws.handleSaveToDisk()}
                 textareaRef={editorTextareaRef}
                 onScroll={handleEditorScroll}
               />
@@ -143,22 +159,45 @@ export default function App() {
                 showSyncToggle={ws.effectiveViewMode === 'split'}
                 syncScroll={ws.prefs.syncScroll}
                 onToggleSyncScroll={() => ws.updatePref('syncScroll', !ws.prefs.syncScroll)}
+                showTocToggle={ws.ast.outline.length >= 2}
+                pinnedToc={ws.prefs.pinnedToc}
+                onTogglePinnedToc={() => ws.updatePref('pinnedToc', !ws.prefs.pinnedToc)}
                 stats={ws.ast.stats}
               />
-              <div className="flex-1 min-h-0 overflow-hidden">
-                <MarkdownPreview
-                  ast={ws.ast}
-                  readingWidth={ws.prefs.readingWidth}
-                  readerFont={ws.prefs.readerFont}
-                  theme={ws.prefs.theme}
-                  mermaidPalette={ws.prefs.mermaidPalette}
-                  onToggleTask={ws.handleToggleTask}
-                  onInsertStarter={() => ws.handleUpdateContent(STARTER_TEMPLATE)}
-                  scrollRef={previewScrollRef}
-                  onScroll={handlePreviewScroll}
-                />
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                <div className="flex-1 min-w-0 h-full overflow-hidden">
+                  <MarkdownPreview
+                    ast={ws.ast}
+                    readingWidth={ws.prefs.readingWidth}
+                    readerFont={ws.prefs.readerFont}
+                    theme={ws.prefs.theme}
+                    mermaidPalette={ws.prefs.mermaidPalette}
+                    onToggleTask={ws.handleToggleTask}
+                    onInsertStarter={() => ws.handleUpdateContent(STARTER_TEMPLATE)}
+                    scrollRef={previewScrollRef}
+                    onScroll={handlePreviewScroll}
+                  />
+                </div>
+                {ws.prefs.pinnedToc && (
+                  <TableOfContentsRail
+                    outline={ws.ast.outline}
+                    scrollContainerRef={previewScrollRef}
+                    onJumpToHeading={ws.handleJumpToHeading}
+                    responsiveVisibilityClass={tocVisibilityClass}
+                  />
+                )}
               </div>
             </section>
+          )}
+          {ws.effectiveViewMode === 'harness' && (
+            <HarnessCockpit
+              theme={ws.prefs.theme}
+              mermaidPalette={ws.prefs.mermaidPalette}
+              onOpenPlanInEditor={(_title, filename, content) => {
+                ws.handleImportFile(filename, content);
+                ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+              }}
+            />
           )}
         </main>
       </div>

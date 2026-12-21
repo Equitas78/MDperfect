@@ -21,6 +21,7 @@ test('sanitizes untrusted persisted preferences and clamps split ratios safely',
     mermaidPalette: 'forest',
     sidebarOpen: 'not-a-bool',
     syncScroll: false,
+    pinnedToc: 'invalid',
     splitRatio: 999,
   });
 
@@ -31,6 +32,9 @@ test('sanitizes untrusted persisted preferences and clamps split ratios safely',
   assert.equal(sanitized.mermaidPalette, 'forest');
   assert.equal(sanitized.sidebarOpen, DEFAULT_PREFERENCES.sidebarOpen);
   assert.equal(sanitized.syncScroll, false);
+  assert.equal(sanitized.pinnedToc, DEFAULT_PREFERENCES.pinnedToc);
+  assert.equal(sanitizePreferences({ pinnedToc: false }).pinnedToc, false);
+  assert.equal(sanitizePreferences({ viewMode: 'harness' }).viewMode, 'harness');
   assert.equal(sanitized.splitRatio, SPLIT_BOUNDS.max);
   assert.equal(clampSplitRatio(Number.NaN), SPLIT_BOUNDS.defaultRatio);
   assert.equal(clampSplitRatio(5), SPLIT_BOUNDS.min);

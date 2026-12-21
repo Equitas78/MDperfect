@@ -1,0 +1,13 @@
+id: frontier
+label: Frontier Reasoning Agent
+tier: frontier
+skill_layers: [invariants]
+context:
+  include_mermaid: true
+  include_completed_phases: false
+  max_skill_tokens: 2000
+execution:
+  require_approval_before_edit: false
+  max_active_tasks: null
+  enforce_gates_at: [on_phase_complete, on_plan_complete]
+extra_gates: []

@@ -1,0 +1,11 @@
+kind: feature
+description: Standard implementation feature with automated tests and scope checks
+allowed_children: []
+default_skills:
+  - typescript-strict
+default_gates:
+  - typecheck
+  - path-boundary
+required_sections:
+  - "## Architecture"
+custom_fields: {}

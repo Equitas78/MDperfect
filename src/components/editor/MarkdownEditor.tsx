@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import {
   indentSelection,
@@ -11,6 +11,7 @@ import { findMatchesInSource, replaceAllInSource } from '../../engine/editor/tex
 import { useEscapeKey } from '../../hooks/useEscapeKey';
 import { EditorToolbar } from './EditorToolbar';
 import { FindReplaceBar } from './FindReplaceBar';
+import { SyntaxOverlay } from './SyntaxOverlay';
 
 const EDITOR_LINE_HEIGHT_PX = 24;
 const FIND_SCROLL_CONTEXT_LINES = 5;
@@ -21,6 +22,7 @@ interface MarkdownEditorProps {
   content: string;
   onChange: (nextContent: string) => void;
   onImportFile: (filename: string, text: string) => void;
+  onSaveToDisk?: () => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onScroll?: () => void;
 }
@@ -29,10 +31,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   content,
   onChange,
   onImportFile,
+  onSaveToDisk,
   textareaRef,
   onScroll,
 }) => {
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const overlayRef = useRef<HTMLPreElement | null>(null);
   const [mermaidMenuOpen, setMermaidMenuOpen] = useState(false);
   const [colorMenuOpen, setColorMenuOpen] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
@@ -58,6 +62,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [content, findOpen, findQuery],
   );
 
+  const syncOverlayScroll = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    if (gutterRef.current) {
+      gutterRef.current.scrollTop = ta.scrollTop;
+    }
+    if (overlayRef.current) {
+      overlayRef.current.scrollTop = ta.scrollTop;
+      overlayRef.current.scrollLeft = ta.scrollLeft;
+    }
+  }, [textareaRef]);
+
+  useEffect(() => {
+    syncOverlayScroll();
+  }, [wordWrap, content, syncOverlayScroll]);
+
   const applyEdit = (edit: TextEditResult) => {
     onChange(edit.content);
     requestAnimationFrame(() => {
@@ -77,18 +97,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === 'b') {
+    const key = e.key.toLowerCase();
+    if (mod && key === 'b') {
       e.preventDefault();
       withSelection((s, end) => wrapSelection(content, s, end, '**', '**', 'bold text'));
-    } else if (mod && e.key.toLowerCase() === 'i') {
+    } else if (mod && key === 'i') {
       e.preventDefault();
       withSelection((s, end) => wrapSelection(content, s, end, '*', '*', 'italic text'));
-    } else if (mod && e.key.toLowerCase() === 'k') {
+    } else if (mod && key === 'k') {
       e.preventDefault();
       withSelection((s, end) => wrapSelection(content, s, end, '[', '](https://)', 'link text'));
-    } else if (mod && e.key.toLowerCase() === 'f') {
+    } else if (mod && key === 'f') {
       e.preventDefault();
       setFindOpen(true);
+    } else if (mod && key === 's') {
+      e.preventDefault();
+      onSaveToDisk?.();
     } else if (e.key === 'Tab') {
       e.preventDefault();
       withSelection((s, end) => indentSelection(content, s, end, e.shiftKey));
@@ -96,9 +120,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   };
 
   const handleTextareaScroll = () => {
-    if (gutterRef.current && textareaRef.current) {
-      gutterRef.current.scrollTop = textareaRef.current.scrollTop;
-    }
+    syncOverlayScroll();
     onScroll?.();
   };
 
@@ -113,6 +135,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       el.setSelectionRange(pos, pos + findQuery.length);
       const lineNum = content.slice(0, pos).split('\n').length;
       el.scrollTop = Math.max(0, (lineNum - FIND_SCROLL_CONTEXT_LINES) * EDITOR_LINE_HEIGHT_PX);
+      syncOverlayScroll();
     }
   };
 
@@ -208,7 +231,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         />
       )}
 
-      {/* Line Gutter (shown in strict no-wrap mode for 1:1 alignment) + Source Textarea */}
+      {/* Line Gutter + Syntax-Highlighted Overlay + Native Textarea */}
       <div className="relative flex-1 flex min-h-0 overflow-hidden">
         {!wordWrap && (
           <div
@@ -222,23 +245,27 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           </div>
         )}
 
-        <label htmlFor="markdown-source-editor" className="sr-only">
-          Markdown source editor
-        </label>
-        <textarea
-          id="markdown-source-editor"
-          ref={textareaRef}
-          value={content}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onScroll={handleTextareaScroll}
-          wrap={wordWrap ? 'soft' : 'off'}
-          spellCheck={false}
-          placeholder="Write Markdown here… Use ```mermaid fences for diagrams."
-          className={`flex-1 h-full w-full resize-none px-6 py-6 font-mono text-[13.5px] leading-[24px] bg-transparent text-[#141413] dark:text-[#E6EDF3] placeholder:text-[#9B9B94] dark:placeholder:text-[#556075] focus:outline-none overflow-y-auto ${
-            wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'
-          }`}
-        />
+        <div className="relative flex-1 min-w-0 h-full overflow-hidden">
+          <SyntaxOverlay content={content} wordWrap={wordWrap} overlayRef={overlayRef} />
+
+          <label htmlFor="markdown-source-editor" className="sr-only">
+            Markdown source editor
+          </label>
+          <textarea
+            id="markdown-source-editor"
+            ref={textareaRef}
+            value={content}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onScroll={handleTextareaScroll}
+            wrap={wordWrap ? 'soft' : 'off'}
+            spellCheck={false}
+            placeholder="Write Markdown here… Use ```mermaid fences for diagrams."
+            className={`relative z-10 block h-full w-full resize-none px-6 py-6 font-mono text-[13.5px] leading-[24px] bg-transparent text-transparent caret-[#2563EB] dark:caret-[#60A5FA] selection:bg-[#2563EB]/25 dark:selection:bg-[#60A5FA]/30 placeholder:text-[#9B9B94] dark:placeholder:text-[#556075] focus:outline-none overflow-y-auto ${
+              wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'
+            }`}
+          />
+        </div>
 
         {isDragging && (
           <div className="absolute inset-3 z-20 rounded-xl border-2 border-dashed border-[#2563EB] bg-[#2563EB]/10 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-[#1D4ED8] dark:text-[#93C5FD] pointer-events-none">

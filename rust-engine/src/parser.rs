@@ -5,6 +5,7 @@ use std::ops::Range;
 use crate::ast::{
     BlockNode, DocumentAst, DocumentStats, FootnoteDef, InlineNode, ListItemNode, OutlineItem,
 };
+use crate::frontmatter::extract_frontmatter;
 use crate::inline::{collect_inlines, flatten_inline_text};
 use crate::sanitize::slugify;
 
@@ -113,7 +114,8 @@ fn parse_table_block(
 }
 
 fn parse_list_block(
-    source: &str,
+    body: &str,
+    line_offset: usize,
     events: &[(Event<'_>, Range<usize>)],
     idx: &mut usize,
     start_opt: Option<u64>,
@@ -128,7 +130,7 @@ fn parse_list_block(
     while *idx < events.len() {
         match &events[*idx].0 {
             Event::Start(Tag::Item) => {
-                let item_line = byte_offset_to_line(source, events[*idx].1.start);
+                let item_line = line_offset + byte_offset_to_line(body, events[*idx].1.start);
                 *idx += 1;
                 let mut checked: Option<bool> = None;
                 if *idx < events.len() {
@@ -171,6 +173,9 @@ fn parse_list_block(
 /// Parse Markdown into a deterministic JSON AST with outline, Mermaid blocks,
 /// source-line mappings, and reading metrics.
 pub fn parse_markdown_ast(source: &str) -> DocumentAst {
+    let (frontmatter, body_byte_offset, line_offset) = extract_frontmatter(source);
+    let body = &source[body_byte_offset..];
+
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
@@ -179,7 +184,7 @@ pub fn parse_markdown_ast(source: &str) -> DocumentAst {
     options.insert(Options::ENABLE_SMART_PUNCTUATION);
 
     let events: Vec<(Event<'_>, Range<usize>)> =
-        Parser::new_ext(source, options).into_offset_iter().collect();
+        Parser::new_ext(body, options).into_offset_iter().collect();
 
     let mut blocks: Vec<BlockNode> = Vec::new();
     let mut outline: Vec<OutlineItem> = Vec::new();
@@ -193,7 +198,7 @@ pub fn parse_markdown_ast(source: &str) -> DocumentAst {
     let mut idx = 0;
     while idx < events.len() {
         let (ref event, ref range) = events[idx];
-        let line = byte_offset_to_line(source, range.start);
+        let line = line_offset + byte_offset_to_line(body, range.start);
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 let lvl = heading_level_u8(*level);
@@ -269,7 +274,8 @@ pub fn parse_markdown_ast(source: &str) -> DocumentAst {
                 let start_val = *start_opt;
                 idx += 1;
                 blocks.push(parse_list_block(
-                    source,
+                    body,
+                    line_offset,
                     &events,
                     &mut idx,
                     start_val,
@@ -327,7 +333,7 @@ pub fn parse_markdown_ast(source: &str) -> DocumentAst {
         });
     }
 
-    let words = source.split_whitespace().count();
+    let words = body.split_whitespace().count();
     let chars = source.chars().count();
     let lines = source.lines().count().max(1);
     let reading_minutes = if words == 0 {
@@ -337,6 +343,7 @@ pub fn parse_markdown_ast(source: &str) -> DocumentAst {
     };
 
     DocumentAst {
+        frontmatter,
         blocks,
         outline,
         stats: DocumentStats {
