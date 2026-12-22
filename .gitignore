@@ -9,3 +9,5 @@ coverage/
 .harness/state/
 src-tauri/target/
 release/
+.aistudio/
+
