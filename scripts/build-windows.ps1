@@ -11,9 +11,9 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 
 Write-Host "Installing frontend dependencies..." -ForegroundColor Cyan
 if (Test-Path (Join-Path $PSScriptRoot "..\package-lock.json")) {
-    npm ci
+    npm ci --legacy-peer-deps
 } else {
-    npm install
+    npm install --legacy-peer-deps
 }
 
 Write-Host "Building web bundle and MD-Perfect.exe via Tauri v2..." -ForegroundColor Cyan
