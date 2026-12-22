@@ -116,3 +116,47 @@ test('handles large 180+ file skills folder without dropping skills or failing v
     0,
   );
 });
+
+test('handles full parent .cursor folder with unquoted globs: * and .cursor/plans/ without throwing', () => {
+  const files: Record<string, string> = {
+    'rules/global-rule.mdc': [
+      '---',
+      'description: Global rule: applies everywhere',
+      'globs: *',
+      'alwaysApply: true',
+      '---',
+      '# Global Rule',
+      'Always keep code clean.',
+    ].join('\n'),
+    'rules/ts-rule.mdc': [
+      '---',
+      'description: TypeScript glob without quotes',
+      'globs: **/*.ts, **/*.tsx',
+      '---',
+      '# TS Rule',
+      'Avoid implicit any.',
+    ].join('\n'),
+    'plans/my-cursor-plan.md': '# Cursor Plan\nSome draft plan inside .cursor/plans.',
+    'skills-cursor/agent-skill/SKILL.md': [
+      '---',
+      'name: agent-skill',
+      'description: Nested Cursor skill',
+      '---',
+      '# Agent Skill',
+      'Helpful workflow.',
+    ].join('\n'),
+    'mcp.json': '{"mcpServers":{}}',
+  };
+
+  assert.equal(detectFolderFormat(files), 'cursor');
+  const result = loadWorkspaceAuto(files, '.cursor');
+  assert.equal(result.importSummary.format, 'cursor');
+  assert.equal(result.importSummary.importedRulesCount, 2);
+  assert.equal(result.workspace.skills.get('global-rule')?.applies_to[0], '*');
+  assert.deepEqual(result.workspace.skills.get('ts-rule')?.applies_to, ['**/*.ts', '**/*.tsx']);
+  assert.ok(result.workspace.skills.has('agent-skill'));
+  assert.equal(
+    result.workspace.issues.filter((i) => i.severity === 'error').length,
+    0,
+  );
+});

@@ -38,38 +38,41 @@ const TreeNodeView: React.FC<{
   node: FolderTreeNode;
   depth: number;
   activeFilePath: string | null;
-  collapsedDirs: Set<string>;
+  expandedDirs: Set<string>;
+  forceExpand: boolean;
   onToggleDir: (key: string) => void;
   onOpenEntry: (entry: ScannedMarkdownEntry) => Promise<void>;
-}> = ({ node, depth, activeFilePath, collapsedDirs, onToggleDir, onOpenEntry }) => {
+}> = ({ node, depth, activeFilePath, expandedDirs, forceExpand, onToggleDir, onOpenEntry }) => {
   const paddingLeft = 10 + depth * 12;
 
   if (node.kind === 'dir') {
-    const isCollapsed = collapsedDirs.has(node.fullKey);
+    const isExpanded = forceExpand || expandedDirs.has(node.fullKey);
     return (
       <div>
         <button
           type="button"
           onClick={() => onToggleDir(node.fullKey)}
+          aria-expanded={isExpanded}
           style={{ paddingLeft }}
           className="w-full pr-2 py-1 flex items-center gap-1.5 text-left text-[11px] font-medium text-[#52524E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1A212E] rounded transition-colors"
         >
-          {isCollapsed ? (
-            <ChevronRight className="w-3 h-3 shrink-0 opacity-75" />
-          ) : (
+          {isExpanded ? (
             <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
+          ) : (
+            <ChevronRight className="w-3 h-3 shrink-0 opacity-75" />
           )}
           <Folder className="w-3 h-3 shrink-0 opacity-75" />
           <span className="truncate">{node.name}</span>
         </button>
-        {!isCollapsed &&
+        {isExpanded &&
           node.children?.map((child) => (
             <TreeNodeView
               key={child.fullKey}
               node={child}
               depth={depth + 1}
               activeFilePath={activeFilePath}
-              collapsedDirs={collapsedDirs}
+              expandedDirs={expandedDirs}
+              forceExpand={forceExpand}
               onToggleDir={onToggleDir}
               onOpenEntry={onOpenEntry}
             />
@@ -120,8 +123,9 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
   onOpenFolderInHarness,
 }) => {
   const [query, setQuery] = useState('');
-  const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(() => new Set());
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const dirInputRef = useRef<HTMLInputElement | null>(null);
+  const isFiltering = query.trim().length > 0;
 
   const groups = useMemo(
     () => groupAndFilterScannedEntries(folders, entries, query),
@@ -129,7 +133,7 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
   );
 
   const toggleDir = (key: string) => {
-    setCollapsedDirs((prev) => {
+    setExpandedDirs((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -239,7 +243,9 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
           </div>
         ) : (
           groups.map(({ folder, entries: groupEntries, hasHarnessOrSkills }) => {
-            const rootCollapsed = collapsedDirs.has(`root:${folder.path}`);
+            const rootKey = `root:${folder.path}`;
+            const isRootExpanded =
+              (isFiltering && groupEntries.length > 0) || expandedDirs.has(rootKey);
             const treeNodes = buildFolderTree(groupEntries);
 
             return (
@@ -247,14 +253,15 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
                 <div className="flex items-center gap-1 px-1.5 py-1 rounded-md hover:bg-[#EAEAE6]/70 dark:hover:bg-[#1A212E]/70 group">
                   <button
                     type="button"
-                    onClick={() => toggleDir(`root:${folder.path}`)}
+                    onClick={() => toggleDir(rootKey)}
+                    aria-expanded={isRootExpanded}
                     className="flex-1 min-w-0 flex items-center gap-1.5 text-left"
                     title={folder.path}
                   >
-                    {rootCollapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 text-[#63635E] dark:text-[#94A3B8] shrink-0" />
-                    ) : (
+                    {isRootExpanded ? (
                       <ChevronDown className="w-3.5 h-3.5 text-[#63635E] dark:text-[#94A3B8] shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-[#63635E] dark:text-[#94A3B8] shrink-0" />
                     )}
                     <span className="text-xs font-semibold text-[#141413] dark:text-[#F8FAFC] truncate">
                       {folder.name}
@@ -287,7 +294,7 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
                   </button>
                 </div>
 
-                {!rootCollapsed && (
+                {isRootExpanded && (
                   <div className="space-y-0.5">
                     {treeNodes.length === 0 ? (
                       <div className="pl-6 py-1 text-[11px] text-[#787872] dark:text-[#7D8590]">
@@ -300,7 +307,8 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
                           node={node}
                           depth={0}
                           activeFilePath={activeFilePath}
-                          collapsedDirs={collapsedDirs}
+                          expandedDirs={expandedDirs}
+                          forceExpand={isFiltering}
                           onToggleDir={toggleDir}
                           onOpenEntry={onOpenEntry}
                         />

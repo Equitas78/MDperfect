@@ -10,14 +10,93 @@ export interface ParsedMarkdownFile {
   tasks: ParsedPlanTask[];
 }
 
+function sanitizeCursorFrontmatterYaml(yamlSlice: string): string {
+  return yamlSlice
+    .split('\n')
+    .map((line) => {
+      // Quote unquoted YAML values starting with glob wildcards (e.g. `globs: *` or `globs: **/*.ts`)
+      // which strict YAML 1.2 otherwise misinterprets as an alias (`*alias`).
+      const kvMatch = line.match(/^(\s*[A-Za-z0-9_-]+\s*:\s*)(\*.*)$/);
+      if (kvMatch) {
+        return `${kvMatch[1]}${JSON.stringify(kvMatch[2].trim())}`;
+      }
+      // Quote unquoted list items starting with wildcard (`  - *.ts` or `  - **/*.tsx`)
+      const listMatch = line.match(/^(\s*-\s+)(\*.*)$/);
+      if (listMatch) {
+        return `${listMatch[1]}${JSON.stringify(listMatch[2].trim())}`;
+      }
+      // Quote unquoted description/summary lines that contain extra colons (`description: Foo: bar`)
+      const colonValueMatch = line.match(/^(\s*(?:description|summary|title|name|globs)\s*:\s*)([^"'[\]{}|>].*:\s+.*)$/i);
+      if (colonValueMatch) {
+        return `${colonValueMatch[1]}${JSON.stringify(colonValueMatch[2].trim())}`;
+      }
+      return line;
+    })
+    .join('\n');
+}
+
+function fallbackKeyValueFrontmatter(yamlSlice: string): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const rawLine of yamlSlice.split('\n')) {
+    const match = rawLine.match(/^\s*([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+    if (!match) continue;
+    const key = match[1];
+    const val = match[2].trim();
+    if (!val) continue;
+    if (val === 'true') {
+      result[key] = true;
+    } else if (val === 'false') {
+      result[key] = false;
+    } else if (/^-?\d+(\.\d+)?$/.test(val)) {
+      result[key] = Number(val);
+    } else if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      result[key] = val.slice(1, -1);
+    } else {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function parseFrontmatterBlock(yamlSlice: string, lenient: boolean): Record<string, unknown> {
+  try {
+    const parsed = parseYaml(yamlSlice);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return {};
+  } catch (err) {
+    if (!lenient) throw err;
+  }
+
+  try {
+    const sanitized = sanitizeCursorFrontmatterYaml(yamlSlice);
+    const parsed = parseYaml(sanitized);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Fall back to permissive key-value extraction so one quirky .mdc file never blocks import
+  }
+
+  return fallbackKeyValueFrontmatter(yamlSlice);
+}
+
 /**
  * Extracts YAML frontmatter delimited by `---` on line 1 and a closing `---` or `...`
  * using a full YAML 1.2 parser, plus slices Markdown sections, Mermaid blocks, and
  * phase-scoped task items with exact 1-indexed source line numbers.
  */
-export function parseMarkdownDocument(rawSource: string): ParsedMarkdownFile {
+export function parseMarkdownDocument(
+  rawSource: string,
+  options?: { lenient?: boolean },
+): ParsedMarkdownFile {
   const normalized = rawSource.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
+  const lenient = options?.lenient === true;
 
   let frontmatter: Record<string, unknown> = {};
   let bodyStartIndex = 0;
@@ -34,10 +113,7 @@ export function parseMarkdownDocument(rawSource: string): ParsedMarkdownFile {
 
     if (closingIdx !== -1) {
       const yamlSlice = lines.slice(1, closingIdx).join('\n');
-      const parsed = parseYaml(yamlSlice);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        frontmatter = parsed as Record<string, unknown>;
-      }
+      frontmatter = parseFrontmatterBlock(yamlSlice, lenient);
       bodyStartIndex = closingIdx + 1;
     }
   }

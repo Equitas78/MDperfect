@@ -292,10 +292,12 @@ export function detectFolderFormat(inputFiles: Record<string, string>): 'harness
   );
   if (hasManifest) return 'harness';
 
-  const hasCanonicalHarnessFolders = keys.some((k) =>
-    /(^|\/)(plans|profiles|gates|types)\/[^/]+\.(yaml|yml|md)$/i.test(k),
+  // Only treat as native .harness without manifest when canonical YAML config dirs exist;
+  // do NOT trigger on `plans/*.md` alone because `.cursor/` also has `.cursor/plans/`.
+  const hasCanonicalHarnessYaml = keys.some((k) =>
+    /(^|\/)(profiles|gates|types)\/[^/]+\.(yaml|yml)$/i.test(k),
   );
-  if (hasCanonicalHarnessFolders) return 'harness';
+  if (hasCanonicalHarnessYaml) return 'harness';
 
   return 'cursor';
 }
@@ -352,7 +354,7 @@ export function importCursorFolderToHarness(
   // 2. Import all SKILL.md files
   for (const relPath of skillMdPaths) {
     const rawText = normalized[relPath];
-    const parsed = parseMarkdownDocument(rawText);
+    const parsed = parseMarkdownDocument(rawText, { lenient: true });
     const fm = parsed.frontmatter;
     const dir = dirnameOf(relPath);
     const folderName = basenameOf(dir) || 'skill';
@@ -418,7 +420,7 @@ export function importCursorFolderToHarness(
     }
 
     const rawText = normalized[relPath];
-    const parsed = parseMarkdownDocument(rawText);
+    const parsed = parseMarkdownDocument(rawText, { lenient: true });
     const fm = parsed.frontmatter;
     const baseName = basenameOf(relPath);
     const baseId = slugifyId(asString(fm.id) || asString(fm.name) || baseName);
