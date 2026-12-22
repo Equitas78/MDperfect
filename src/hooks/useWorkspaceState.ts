@@ -9,6 +9,10 @@ import type { MarkdownDocument, OutlineItem, ViewMode } from '../engine/types';
 import { SEED_DOCUMENTS } from '../data/seedDocuments';
 import { downloadTextFile } from '../utils/browserDownload';
 import {
+  desktopWriteLocalFile,
+  type ScannedMarkdownEntry,
+} from '../utils/desktopBridge';
+import {
   pickLocalMarkdownFile,
   saveAsLocalMarkdownFile,
   writeToLocalFileHandle,
@@ -60,6 +64,8 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const [, setEngineVersion] = useState(0);
 
   const fileHandlesRef = useRef<Map<string, LocalFileHandle>>(new Map());
+  const desktopPathsRef = useRef<Map<string, string>>(new Map());
+  const scannedPathByDocRef = useRef<Map<string, string>>(new Map());
   const autoSaveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -130,17 +136,30 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   );
 
   const scheduleAutoSave = useCallback((docId: string, nextContent: string) => {
+    const desktopPath = desktopPathsRef.current.get(docId);
     const handle = fileHandlesRef.current.get(docId);
-    if (!handle) return;
+    if (!desktopPath && !handle) return;
 
     setDiskStatusByDoc((prev) => ({ ...prev, [docId]: 'saving' }));
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
     }
     autoSaveTimerRef.current = window.setTimeout(() => {
-      void writeToLocalFileHandle(handle, nextContent).then((ok) => {
-        setDiskStatusByDoc((prev) => ({ ...prev, [docId]: ok ? 'saved' : 'error' }));
-      });
+      if (desktopPath) {
+        void desktopWriteLocalFile(desktopPath, nextContent)
+          .then(() => {
+            setDiskStatusByDoc((prev) => ({ ...prev, [docId]: 'saved' }));
+          })
+          .catch(() => {
+            setDiskStatusByDoc((prev) => ({ ...prev, [docId]: 'error' }));
+          });
+        return;
+      }
+      if (handle) {
+        void writeToLocalFileHandle(handle, nextContent).then((ok) => {
+          setDiskStatusByDoc((prev) => ({ ...prev, [docId]: ok ? 'saved' : 'error' }));
+        });
+      }
     }, AUTO_SAVE_DEBOUNCE_MS);
   }, []);
 
@@ -199,6 +218,8 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       const remaining = documents.filter((doc) => doc.id !== id);
       if (remaining.length === 0) return;
       fileHandlesRef.current.delete(id);
+      desktopPathsRef.current.delete(id);
+      scannedPathByDocRef.current.delete(id);
       setDiskStatusByDoc((prev) => {
         const next = { ...prev };
         delete next[id];
@@ -245,8 +266,57 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     downloadTextFile(activeDoc.filename, activeDoc.content, 'text/markdown;charset=utf-8');
   }, [activeDoc]);
 
+  const handleOpenScannedFile = useCallback(
+    (entry: ScannedMarkdownEntry, content: string, isNativeDiskPath: boolean) => {
+      // Reuse existing document tab if this scanned file is already open
+      for (const [docId, existingPath] of scannedPathByDocRef.current.entries()) {
+        if (existingPath === entry.path) {
+          setDocuments((prev) =>
+            prev.map((doc) =>
+              doc.id === docId ? { ...doc, content, updatedAt: Date.now() } : doc,
+            ),
+          );
+          setActiveDocId(docId);
+          return;
+        }
+      }
+
+      const id = createDocumentId('doc-scan');
+      const imported: MarkdownDocument = {
+        id,
+        title: deriveTitleFromFilename(entry.filename),
+        filename: entry.filename,
+        content,
+        updatedAt: Date.now(),
+      };
+      scannedPathByDocRef.current.set(id, entry.path);
+      if (isNativeDiskPath) {
+        desktopPathsRef.current.set(id, entry.path);
+        setDiskStatusByDoc((prev) => ({ ...prev, [id]: 'saved' }));
+      }
+      setDocuments((prev) => [imported, ...prev]);
+      setActiveDocId(id);
+    },
+    [],
+  );
+
   const handleSaveToDisk = useCallback(async () => {
     if (!activeDoc) return;
+    const desktopPath = desktopPathsRef.current.get(activeDoc.id);
+    if (desktopPath) {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+      }
+      setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: 'saving' }));
+      try {
+        await desktopWriteLocalFile(desktopPath, activeDoc.content);
+        setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: 'saved' }));
+      } catch {
+        setDiskStatusByDoc((prev) => ({ ...prev, [activeDoc.id]: 'error' }));
+      }
+      return;
+    }
+
     const existingHandle = fileHandlesRef.current.get(activeDoc.id);
 
     if (existingHandle) {
@@ -284,6 +354,8 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
   const handleResetSamples = useCallback(() => {
     fileHandlesRef.current.clear();
+    desktopPathsRef.current.clear();
+    scannedPathByDocRef.current.clear();
     setDiskStatusByDoc({});
     setDocuments(SEED_DOCUMENTS);
     setActiveDocId(SEED_DOCUMENTS[0].id);
@@ -322,10 +394,15 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     }
   }, [isNarrow, prefs.sidebarOpen, updatePref]);
 
+  const activeScannedPath = activeDoc
+    ? (scannedPathByDocRef.current.get(activeDoc.id) ?? null)
+    : null;
+
   return {
     documents,
     activeDoc,
     activeDocId,
+    activeScannedPath,
     setActiveDocId,
     prefs,
     updatePref,
@@ -343,6 +420,7 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     handleDeleteDoc,
     handleImportFile,
     handleOpenLocalFile,
+    handleOpenScannedFile,
     handleSaveToDisk,
     handleResetSamples,
     handleJumpToHeading,

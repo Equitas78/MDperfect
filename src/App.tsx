@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { loadWorkspaceAuto } from '../harness/src/browser';
 import { STARTER_TEMPLATE } from './data/seedDocuments';
 import { TopBar } from './components/layout/TopBar';
 import { WorkspaceSidebar } from './components/sidebar/WorkspaceSidebar';
@@ -8,9 +9,11 @@ import { MarkdownPreview } from './components/preview/MarkdownPreview';
 import { ReaderControlBar } from './components/preview/ReaderControlBar';
 import { TableOfContentsRail } from './components/preview/TableOfContentsRail';
 import { HarnessCockpit } from './components/harness/HarnessCockpit';
+import { useFolderScanner } from './hooks/useFolderScanner';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSplitResize } from './hooks/useSplitResize';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
+import type { LoadedHarnessSource } from './utils/harnessBrowserBridge';
 import { SPLIT_BOUNDS } from './utils/storageBarricade';
 
 export default function App() {
@@ -18,10 +21,15 @@ export default function App() {
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
 
+  const [externalHarnessSource, setExternalHarnessSource] =
+    useState<LoadedHarnessSource | null>(null);
+
   const ws = useWorkspaceState({
     editorRef: editorTextareaRef,
     previewRef: previewScrollRef,
   });
+
+  const scanner = useFolderScanner();
 
   const { handleEditorScroll, handlePreviewScroll } = useScrollSync({
     enabled: ws.prefs.syncScroll && ws.effectiveViewMode === 'split',
@@ -38,8 +46,42 @@ export default function App() {
   const sharedSidebarProps = {
     documents: ws.documents,
     activeDocId: ws.activeDoc?.id ?? '',
+    activeScannedPath: ws.activeScannedPath,
     linkedDocIds: ws.linkedDocIds,
     outline: ws.ast.outline,
+    desktopMode: scanner.desktopMode,
+    scannedFolders: scanner.folders,
+    scannedEntries: scanner.entries,
+    isScanningFolders: scanner.isScanning,
+    scanFolderError: scanner.scanError,
+    onClearScanError: scanner.clearScanError,
+    onAddDesktopFolder: scanner.addDesktopFolder,
+    onAddBrowserFolderFiles: scanner.addBrowserFolderFiles,
+    onRescanDesktopFolders: scanner.rescanDesktop,
+    onRemoveScannedFolder: scanner.removeFolder,
+    onOpenScannedEntry: async (entry: (typeof scanner.entries)[number]) => {
+      const text = await scanner.readEntryContent(entry);
+      if (text === null) return;
+      ws.handleOpenScannedFile(
+        entry,
+        text,
+        scanner.desktopMode && !entry.path.startsWith('browser://'),
+      );
+      if (ws.effectiveViewMode === 'harness') {
+        ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+      }
+    },
+    onOpenFolderInHarness: async (folder: (typeof scanner.folders)[number]) => {
+      const fileMap = await scanner.loadFolderFileMapForHarness(folder);
+      if (!fileMap || Object.keys(fileMap).length === 0) return;
+      const loaded = loadWorkspaceAuto(fileMap, folder.name);
+      setExternalHarnessSource({
+        sourceKind: 'local',
+        sourceLabel: folder.name,
+        loaded,
+      });
+      ws.updatePref('viewMode', 'harness');
+    },
     onSelectDoc: ws.setActiveDocId,
     onCreateDoc: ws.handleCreateDoc,
     onRenameDoc: ws.handleRenameDoc,
@@ -193,6 +235,7 @@ export default function App() {
             <HarnessCockpit
               theme={ws.prefs.theme}
               mermaidPalette={ws.prefs.mermaidPalette}
+              externalSource={externalHarnessSource}
               onOpenPlanInEditor={(_title, filename, content) => {
                 ws.handleImportFile(filename, content);
                 ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');

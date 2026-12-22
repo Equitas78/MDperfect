@@ -1,14 +1,29 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { FileText, FolderOpen, ListTree, Plus, RotateCcw, Search } from 'lucide-react';
+import { FileText, FolderOpen, FolderSearch, ListTree, Plus, RotateCcw, Search } from 'lucide-react';
 import type { MarkdownDocument, OutlineItem } from '../../engine/types';
+import type { ScannedMarkdownEntry, WatchedFolder } from '../../utils/desktopBridge';
 import { DocumentListItem } from './DocumentListItem';
 import { OutlinePanel } from './OutlinePanel';
+import { ScannedFoldersPanel } from './ScannedFoldersPanel';
 
 interface WorkspaceSidebarProps {
   documents: MarkdownDocument[];
   activeDocId: string;
+  activeScannedPath: string | null;
   linkedDocIds: Set<string>;
   outline: OutlineItem[];
+  desktopMode: boolean;
+  scannedFolders: WatchedFolder[];
+  scannedEntries: ScannedMarkdownEntry[];
+  isScanningFolders: boolean;
+  scanFolderError: string | null;
+  onClearScanError: () => void;
+  onAddDesktopFolder: () => Promise<'added' | 'cancelled' | 'browser'>;
+  onAddBrowserFolderFiles: (files: File[]) => Promise<void>;
+  onRescanDesktopFolders: () => Promise<void>;
+  onRemoveScannedFolder: (rootPath: string) => Promise<void>;
+  onOpenScannedEntry: (entry: ScannedMarkdownEntry) => Promise<void>;
+  onOpenFolderInHarness: (folder: WatchedFolder) => Promise<void>;
   onSelectDoc: (id: string) => void;
   onCreateDoc: () => void;
   onRenameDoc: (id: string, title: string, filename: string) => void;
@@ -23,8 +38,21 @@ interface WorkspaceSidebarProps {
 export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   documents,
   activeDocId,
+  activeScannedPath,
   linkedDocIds,
   outline,
+  desktopMode,
+  scannedFolders,
+  scannedEntries,
+  isScanningFolders,
+  scanFolderError,
+  onClearScanError,
+  onAddDesktopFolder,
+  onAddBrowserFolderFiles,
+  onRescanDesktopFolders,
+  onRemoveScannedFolder,
+  onOpenScannedEntry,
+  onOpenFolderInHarness,
   onSelectDoc,
   onCreateDoc,
   onRenameDoc,
@@ -35,7 +63,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onResetSamples,
   onCloseMobile,
 }) => {
-  const [tab, setTab] = useState<'docs' | 'outline'>('docs');
+  const [tab, setTab] = useState<'docs' | 'folders' | 'outline'>('docs');
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
@@ -95,29 +123,41 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
     >
       {/* Tab Switcher */}
       <div className="p-3 border-b border-[#E5E5E1] dark:border-[#232936]">
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#EAEAE6] dark:bg-[#0E1116]">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#EAEAE6] dark:bg-[#0E1116]">
           <button
             type="button"
             onClick={() => setTab('docs')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               tab === 'docs'
                 ? 'bg-white dark:bg-[#1C2331] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
             }`}
           >
-            <FileText className="w-3.5 h-3.5" />
-            <span>Documents</span>
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span>Docs</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('folders')}
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              tab === 'folders'
+                ? 'bg-white dark:bg-[#1C2331] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
+                : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
+            }`}
+          >
+            <FolderSearch className="w-3.5 h-3.5 shrink-0" />
+            <span>Folders</span>
           </button>
           <button
             type="button"
             onClick={() => setTab('outline')}
-            className={`inline-flex items-center justify-center gap-1.5 py-1.5 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center justify-center gap-1 py-1.5 px-1.5 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               tab === 'outline'
                 ? 'bg-white dark:bg-[#1C2331] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
             }`}
           >
-            <ListTree className="w-3.5 h-3.5" />
+            <ListTree className="w-3.5 h-3.5 shrink-0" />
             <span>Outline</span>
           </button>
         </div>
@@ -221,6 +261,28 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             </button>
           </div>
         </>
+      ) : tab === 'folders' ? (
+        <ScannedFoldersPanel
+          desktopMode={desktopMode}
+          folders={scannedFolders}
+          entries={scannedEntries}
+          activeFilePath={activeScannedPath}
+          isScanning={isScanningFolders}
+          scanError={scanFolderError}
+          onClearError={onClearScanError}
+          onAddDesktopFolder={onAddDesktopFolder}
+          onAddBrowserFolderFiles={onAddBrowserFolderFiles}
+          onRescanDesktop={onRescanDesktopFolders}
+          onRemoveFolder={onRemoveScannedFolder}
+          onOpenEntry={async (entry) => {
+            await onOpenScannedEntry(entry);
+            onCloseMobile?.();
+          }}
+          onOpenFolderInHarness={async (folder) => {
+            await onOpenFolderInHarness(folder);
+            onCloseMobile?.();
+          }}
+        />
       ) : (
         <OutlinePanel
           outline={outline}

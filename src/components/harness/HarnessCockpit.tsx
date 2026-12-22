@@ -1,7 +1,12 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, FolderOpen, Loader2, RotateCcw } from 'lucide-react';
-import type { PlanDocument } from '../../../harness/src/browser';
+import { loadWorkspaceAuto, type PlanDocument } from '../../../harness/src/browser';
 import type { MermaidPalette, ThemeMode } from '../../engine/types';
+import {
+  desktopPickAndAddFolder,
+  desktopScanFolderContents,
+  isDesktopApp,
+} from '../../utils/desktopBridge';
 import {
   loadBuiltInRepoHarness,
   loadHarnessFromFileList,
@@ -20,20 +25,39 @@ type CockpitTab = 'dag' | 'skills' | 'diff' | 'gates' | 'export';
 interface HarnessCockpitProps {
   theme: ThemeMode;
   mermaidPalette: MermaidPalette;
+  externalSource?: LoadedHarnessSource | null;
   onOpenPlanInEditor: (title: string, filename: string, content: string) => void;
 }
 
 export const HarnessCockpit: React.FC<HarnessCockpitProps> = ({
   theme,
   mermaidPalette,
+  externalSource,
   onOpenPlanInEditor,
 }) => {
-  const [source, setSource] = useState<LoadedHarnessSource>(() => loadBuiltInRepoHarness());
-  const [activeTab, setActiveTab] = useState<CockpitTab>('dag');
+  const [source, setSource] = useState<LoadedHarnessSource>(
+    () => externalSource ?? loadBuiltInRepoHarness(),
+  );
+  const [activeTab, setActiveTab] = useState<CockpitTab>(() =>
+    externalSource?.loaded.importSummary.format === 'cursor' ? 'skills' : 'dag',
+  );
   const [isLoadingFolder, setIsLoadingFolder] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
-  const [showImportNotice, setShowImportNotice] = useState(false);
+  const [showImportNotice, setShowImportNotice] = useState(
+    () => externalSource?.loaded.importSummary.format === 'cursor',
+  );
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!externalSource) return;
+    setSource(externalSource);
+    if (externalSource.loaded.importSummary.format === 'cursor') {
+      setActiveTab('skills');
+      setShowImportNotice(true);
+    } else {
+      setShowImportNotice(false);
+    }
+  }, [externalSource]);
 
   const { workspace, receipts, rawFiles, importSummary, skillReferences } = source.loaded;
   const planList = useMemo(() => Array.from(workspace.plans.values()), [workspace.plans]);
@@ -71,6 +95,35 @@ export const HarnessCockpit: React.FC<HarnessCockpitProps> = ({
 
   const handleOpenFolder = () => {
     setFolderError(null);
+
+    // Native MD-Perfect.exe Windows folder picker with zero browser sandbox restrictions
+    if (isDesktopApp()) {
+      setIsLoadingFolder(true);
+      void desktopPickAndAddFolder()
+        .then(async (picked) => {
+          if (!picked) return;
+          const fileMap = await desktopScanFolderContents(picked.path);
+          if (Object.keys(fileMap).length === 0) {
+            setFolderError(
+              `No .md, .mdc, .yaml, or .json files found in "${picked.name}".`,
+            );
+            return;
+          }
+          const loaded = loadWorkspaceAuto(fileMap, picked.name);
+          applyLoadedSource({
+            sourceKind: 'local',
+            sourceLabel: picked.name,
+            loaded,
+          });
+        })
+        .catch((err) => {
+          setFolderError(err instanceof Error ? err.message : 'Unable to scan selected folder.');
+        })
+        .finally(() => {
+          setIsLoadingFolder(false);
+        });
+      return;
+    }
 
     // Synchronous fallback for iframes and browsers without File System Access API
     // so the browser preserves user-gesture activation on the hidden directory input.
