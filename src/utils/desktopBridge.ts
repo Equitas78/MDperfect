@@ -4,6 +4,8 @@
  * Safely returns null / false when running in a standard web browser.
  */
 
+import type { ContentSearchMatch } from './folderSearch';
+
 export interface DesktopRuntimeInfo {
   isDesktop: boolean;
   appName: string;
@@ -81,6 +83,21 @@ export async function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo | null
   }
 }
 
+export async function desktopTakePendingLaunchFiles(): Promise<PickedDesktopMarkdownFile[]> {
+  if (!isDesktopApp()) return [];
+  try {
+    return await invokeDesktop<PickedDesktopMarkdownFile[]>('take_pending_launch_files');
+  } catch {
+    return [];
+  }
+}
+
+export async function desktopOpenLocalFileByPath(
+  path: string,
+): Promise<PickedDesktopMarkdownFile> {
+  return invokeDesktop<PickedDesktopMarkdownFile>('open_local_file_by_path', { path });
+}
+
 export async function desktopPickLocalMarkdownFile(): Promise<PickedDesktopMarkdownFile | null> {
   if (!isDesktopApp()) return null;
   return invokeDesktop<PickedDesktopMarkdownFile | null>('pick_local_markdown_file');
@@ -101,6 +118,14 @@ export async function desktopRemoveWatchedFolder(path: string): Promise<WatchedF
 
 export async function desktopScanWatchedFolders(): Promise<DesktopScanResult> {
   return invokeDesktop<DesktopScanResult>('scan_watched_folders');
+}
+
+export async function desktopSearchWatchedFolders(
+  query: string,
+  maxResults = 150,
+): Promise<ContentSearchMatch[]> {
+  if (!isDesktopApp()) return [];
+  return invokeDesktop<ContentSearchMatch[]>('search_watched_folders', { query, maxResults });
 }
 
 export async function desktopScanFolderContents(
@@ -131,6 +156,28 @@ export async function subscribeDesktopFolderChanges(
         onChange(paths);
       },
     );
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeDesktopFileDrop(
+  onDropPaths: (paths: string[]) => void,
+): Promise<(() => void) | null> {
+  if (!isDesktopApp() || !window.__TAURI__?.event?.listen) return null;
+  try {
+    return await window.__TAURI__.event.listen<unknown>('tauri://drag-drop', (event) => {
+      const payload = event.payload as { paths?: unknown } | unknown[] | null;
+      const rawPaths = Array.isArray(payload)
+        ? payload
+        : payload && typeof payload === 'object' && Array.isArray(payload.paths)
+          ? payload.paths
+          : [];
+      const paths = rawPaths.filter((item): item is string => typeof item === 'string');
+      if (paths.length > 0) {
+        onDropPaths(paths);
+      }
+    });
   } catch {
     return null;
   }

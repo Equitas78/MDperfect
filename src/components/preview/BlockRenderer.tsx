@@ -2,6 +2,8 @@ import React from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ChevronDown,
+  ChevronRight,
   Info,
   Lightbulb,
   OctagonAlert,
@@ -63,14 +65,60 @@ export interface BlockRenderContext {
   onToggleTask: (line: number) => void;
 }
 
+export interface HeadingCollapseOptions {
+  isCollapsed: boolean;
+  hiddenBlockCount: number;
+  onToggle: (headingId: string) => void;
+}
+
 export function renderBlock(
   block: BlockNode,
   key: string,
   ctx: BlockRenderContext,
+  headingCollapse?: HeadingCollapseOptions,
 ): React.ReactNode {
   switch (block.type) {
     case 'heading': {
       const Tag = `h${block.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+      if (headingCollapse) {
+        return (
+          <Tag
+            key={key}
+            id={block.id}
+            data-source-line={block.line}
+            className={`${HEADING_CLASSES[block.level]} scroll-mt-6 group flex items-baseline gap-1.5`}
+          >
+            <button
+              type="button"
+              onClick={() => headingCollapse.onToggle(block.id)}
+              aria-expanded={!headingCollapse.isCollapsed}
+              aria-label={
+                headingCollapse.isCollapsed ? 'Expand section' : 'Collapse section'
+              }
+              title={headingCollapse.isCollapsed ? 'Expand section' : 'Collapse section'}
+              className={`no-print inline-flex items-center justify-center w-5 h-5 -ml-6 rounded text-[#787872] dark:text-[#7D8590] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2635] hover:text-[#141413] dark:hover:text-[#F8FAFC] transition-opacity shrink-0 self-center ${
+                headingCollapse.isCollapsed
+                  ? 'opacity-100 text-[#2563EB] dark:text-[#60A5FA]'
+                  : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+              }`}
+            >
+              {headingCollapse.isCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+            <span className="flex-1 min-w-0">{renderInlines(block.children, key)}</span>
+            {headingCollapse.isCollapsed && headingCollapse.hiddenBlockCount > 0 && (
+              <span className="no-print text-[11px] font-sans font-normal text-[#787872] dark:text-[#7D8590] shrink-0 self-center">
+                ({headingCollapse.hiddenBlockCount}{' '}
+                {headingCollapse.hiddenBlockCount === 1 ? 'block' : 'blocks'} hidden)
+              </span>
+            )}
+          </Tag>
+        );
+      }
+
       return (
         <Tag
           key={key}

@@ -48,6 +48,19 @@ pub struct ScanResult {
     pub entries: Vec<ScannedMarkdownEntry>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSearchMatch {
+    pub path: String,
+    pub relative_path: String,
+    pub root_name: String,
+    pub filename: String,
+    pub line_number: usize,
+    pub line_text: String,
+    pub match_start: usize,
+    pub match_end: usize,
+}
+
 fn is_ignored_dir(entry: &DirEntry) -> bool {
     if !entry.file_type().is_dir() {
         return false;
@@ -61,6 +74,13 @@ fn is_ignored_dir(entry: &DirEntry) -> bool {
 
 fn is_markdown_or_rule_ext(ext: &str) -> bool {
     matches!(ext, "md" | "markdown" | "mdc")
+}
+
+pub fn is_supported_launch_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .map(|s| matches!(s.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdc" | "txt"))
+        .unwrap_or(false)
 }
 
 fn is_harness_text_ext(ext: &str) -> bool {
@@ -248,6 +268,153 @@ pub fn scan_markdown_folders(folders: &[WatchedFolder]) -> ScanResult {
         folders: folders.to_vec(),
         entries,
     }
+}
+
+/// UTF-8 safe case-insensitive match returning character offsets within a trimmed snippet.
+fn find_char_snippet(line: &str, needle_lower: &str, needle_chars: usize) -> Option<(String, usize, usize)> {
+    let lower_chars: Vec<char> = line.chars().flat_map(|c| c.to_lowercase()).collect();
+    let needle_vec: Vec<char> = needle_lower.chars().collect();
+    if needle_vec.is_empty() || lower_chars.len() < needle_vec.len() {
+        return None;
+    }
+
+    // Fast path: match on original char-indexed lowercase comparison when 1:1 char length
+    let orig_chars: Vec<char> = line.chars().collect();
+    let mut found_char_idx: Option<usize> = None;
+    if orig_chars.len() == lower_chars.len() {
+        'outer: for i in 0..=(orig_chars.len() - needle_vec.len()) {
+            for j in 0..needle_vec.len() {
+                if lower_chars[i + j] != needle_vec[j] {
+                    continue 'outer;
+                }
+            }
+            found_char_idx = Some(i);
+            break;
+        }
+    } else if line.to_lowercase().contains(needle_lower) {
+        found_char_idx = Some(0);
+    }
+
+    let match_char_start = found_char_idx?;
+    let max_snippet_chars = 180usize;
+    let total_chars = orig_chars.len();
+
+    if total_chars <= max_snippet_chars {
+        let end = (match_char_start + needle_chars).min(total_chars);
+        return Some((line.to_string(), match_char_start, end));
+    }
+
+    let half = max_snippet_chars.saturating_sub(needle_chars) / 2;
+    let mut slice_start = match_char_start.saturating_sub(half);
+    let slice_end = (slice_start + max_snippet_chars).min(total_chars);
+    if slice_end - slice_start < max_snippet_chars {
+        slice_start = slice_end.saturating_sub(max_snippet_chars);
+    }
+
+    let prefix = if slice_start > 0 { "…" } else { "" };
+    let suffix = if slice_end < total_chars { "…" } else { "" };
+    let body: String = orig_chars[slice_start..slice_end].iter().collect();
+    let snippet = format!("{}{}{}", prefix, body, suffix);
+    let prefix_len = if slice_start > 0 { 1 } else { 0 };
+    let adj_start = match_char_start.saturating_sub(slice_start) + prefix_len;
+    let adj_end = (adj_start + needle_chars).min(snippet.chars().count());
+
+    Some((snippet, adj_start, adj_end))
+}
+
+/// Performs fast case-insensitive full-text search across all `.md`, `.markdown`, and `.mdc`
+/// files inside the user's configured watched folders.
+pub fn search_markdown_folders(
+    folders: &[WatchedFolder],
+    raw_query: &str,
+    max_results: usize,
+) -> Vec<ContentSearchMatch> {
+    let query = raw_query.trim();
+    if query.chars().count() < 2 || max_results == 0 {
+        return Vec::new();
+    }
+
+    let needle_lower = query.to_lowercase();
+    let needle_chars = needle_lower.chars().count();
+    let max_matches_per_file = 12usize;
+    let mut results: Vec<ContentSearchMatch> = Vec::new();
+
+    'roots: for folder in folders {
+        let root_path = PathBuf::from(&folder.path);
+        if !root_path.is_dir() {
+            continue;
+        }
+
+        let walker = WalkDir::new(&root_path)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !is_ignored_dir(e));
+
+        for item in walker.flatten() {
+            if results.len() >= max_results {
+                break 'roots;
+            }
+            if !item.file_type().is_file() {
+                continue;
+            }
+            let path = item.path();
+            let ext = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !is_markdown_or_rule_ext(&ext) {
+                continue;
+            }
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_FILE_BYTES {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(path) else {
+                continue;
+            };
+
+            let rel = path
+                .strip_prefix(&root_path)
+                .map(to_posix_relative)
+                .unwrap_or_else(|_| {
+                    path.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                });
+            let filename = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let display_path = strip_windows_verbatim_prefix(path);
+
+            let mut file_hits = 0usize;
+            for (idx, line) in content.lines().enumerate() {
+                if results.len() >= max_results || file_hits >= max_matches_per_file {
+                    break;
+                }
+                if let Some((snippet, match_start, match_end)) =
+                    find_char_snippet(line, &needle_lower, needle_chars)
+                {
+                    results.push(ContentSearchMatch {
+                        path: display_path.clone(),
+                        relative_path: rel.clone(),
+                        root_name: folder.name.clone(),
+                        filename: filename.clone(),
+                        line_number: idx + 1,
+                        line_text: snippet,
+                        match_start,
+                        match_end,
+                    });
+                    file_hits += 1;
+                }
+            }
+        }
+    }
+
+    results
 }
 
 /// Reads all Harness / Cursor text files (`.md`, `.mdc`, `.yaml`, `.yml`, `.json`, `.txt`)

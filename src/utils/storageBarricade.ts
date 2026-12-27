@@ -13,6 +13,7 @@ export const STORAGE_KEYS = {
   docs: 'mdperfect.documents.v2',
   activeId: 'mdperfect.activeDocId.v2',
   prefs: 'mdperfect.preferences.v2',
+  tabs: 'mdperfect.tabs.v1',
 } as const;
 
 export const SPLIT_BOUNDS = {
@@ -189,6 +190,24 @@ export function loadStoredActiveDocId(fallbackId: string): string {
     // Storage unavailable in restricted browser context
   }
   return fallbackId;
+}
+
+export function loadStoredTabState(): { openTabIds: string[]; pinnedDocIds: string[] } {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.tabs);
+    if (!raw) return { openTabIds: [], pinnedDocIds: [] };
+    const parsed = JSON.parse(raw) as { openTabIds?: unknown; pinnedDocIds?: unknown };
+    return {
+      openTabIds: Array.isArray(parsed?.openTabIds)
+        ? parsed.openTabIds.filter((id): id is string => typeof id === 'string')
+        : [],
+      pinnedDocIds: Array.isArray(parsed?.pinnedDocIds)
+        ? parsed.pinnedDocIds.filter((id): id is string => typeof id === 'string')
+        : [],
+    };
+  } catch {
+    return { openTabIds: [], pinnedDocIds: [] };
+  }
 }
 
 export function persistStorageItem(key: string, value: string): void {

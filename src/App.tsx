@@ -1,8 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { loadWorkspaceAuto } from '../harness/src/browser';
 import { STARTER_TEMPLATE } from './data/seedDocuments';
 import { TopBar } from './components/layout/TopBar';
+import { DocumentTabsBar } from './components/layout/DocumentTabsBar';
+import { ExternalDiffModal, ExternalUpdateBanner } from './components/diff/ExternalChangeDiff';
+import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { WorkspaceSidebar } from './components/sidebar/WorkspaceSidebar';
 import { MarkdownEditor } from './components/editor/MarkdownEditor';
 import { MarkdownPreview } from './components/preview/MarkdownPreview';
@@ -13,7 +16,10 @@ import { useFolderScanner } from './hooks/useFolderScanner';
 import { useScrollSync } from './hooks/useScrollSync';
 import { useSplitResize } from './hooks/useSplitResize';
 import { useWorkspaceState } from './hooks/useWorkspaceState';
+import { desktopReadLocalFile } from './utils/desktopBridge';
+import type { ContentSearchMatch } from './utils/folderSearch';
 import type { LoadedHarnessSource } from './utils/harnessBrowserBridge';
+import { getCollapsibleSectionHeadingIds } from './utils/sectionCollapse';
 import { SPLIT_BOUNDS } from './utils/storageBarricade';
 
 export default function App() {
@@ -23,6 +29,9 @@ export default function App() {
 
   const [externalHarnessSource, setExternalHarnessSource] =
     useState<LoadedHarnessSource | null>(null);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [collapsedHeadings, setCollapsedHeadings] = useState<Set<string>>(() => new Set());
 
   const ws = useWorkspaceState({
     editorRef: editorTextareaRef,
@@ -37,6 +46,96 @@ export default function App() {
       ws.syncBrowserScannedContents(fileContents);
     },
   });
+
+  // Reset collapsed heading state and diff modal when switching active document
+  useEffect(() => {
+    setCollapsedHeadings(new Set());
+    setDiffModalOpen(false);
+  }, [ws.activeDoc?.id]);
+
+  // Global Ctrl+Shift+F / Cmd+Shift+F shortcut for full-text search across folders & docs
+  useEffect(() => {
+    const handleGlobalShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setGlobalSearchOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalShortcut);
+    return () => window.removeEventListener('keydown', handleGlobalShortcut);
+  }, []);
+
+  const collapsibleHeadingIds = useMemo(
+    () => getCollapsibleSectionHeadingIds(ws.ast.blocks),
+    [ws.ast.blocks],
+  );
+
+  const allSectionsCollapsed =
+    collapsibleHeadingIds.length > 0 &&
+    collapsibleHeadingIds.every((id) => collapsedHeadings.has(id));
+
+  const handleToggleHeadingCollapse = useCallback((headingId: string) => {
+    setCollapsedHeadings((prev) => {
+      const next = new Set(prev);
+      if (next.has(headingId)) next.delete(headingId);
+      else next.add(headingId);
+      return next;
+    });
+  }, []);
+
+  const handleToggleAllSections = useCallback(() => {
+    if (allSectionsCollapsed) {
+      setCollapsedHeadings(new Set());
+    } else {
+      setCollapsedHeadings(new Set(collapsibleHeadingIds));
+    }
+  }, [allSectionsCollapsed, collapsibleHeadingIds]);
+
+  const handleJumpToHeading = useCallback(
+    (item: (typeof ws.ast.outline)[number]) => {
+      // Expand any collapsed sections so jumped heading is always visible
+      setCollapsedHeadings((prev) => (prev.size > 0 ? new Set() : prev));
+      window.requestAnimationFrame(() => ws.handleJumpToHeading(item));
+    },
+    [ws],
+  );
+
+  const handleSelectSearchMatch = useCallback(
+    async (match: ContentSearchMatch) => {
+      if (match.source === 'workspace' && match.docId) {
+        ws.setActiveDocId(match.docId);
+      } else {
+        const matchedEntry = scanner.entries.find((e) => e.path === match.path);
+        if (matchedEntry) {
+          const text = await scanner.readEntryContent(matchedEntry);
+          if (text !== null) {
+            ws.handleOpenScannedFile(
+              matchedEntry,
+              text,
+              scanner.desktopMode && !matchedEntry.path.startsWith('browser://'),
+            );
+          }
+        } else if (scanner.desktopMode && !match.path.startsWith('browser://')) {
+          try {
+            const text = await desktopReadLocalFile(match.path);
+            ws.handleImportFile(match.filename, text, undefined, match.path);
+          } catch {
+            return;
+          }
+        }
+      }
+
+      if (ws.effectiveViewMode === 'harness') {
+        ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+      }
+
+      setCollapsedHeadings(new Set());
+      window.setTimeout(() => {
+        ws.handleJumpToLine(match.lineNumber);
+      }, 60);
+    },
+    [scanner, ws],
+  );
 
   const { handleEditorScroll, handlePreviewScroll } = useScrollSync({
     enabled: ws.prefs.syncScroll && ws.effectiveViewMode === 'split',
@@ -95,8 +194,9 @@ export default function App() {
     onDeleteDoc: ws.handleDeleteDoc,
     onImportFile: ws.handleImportFile,
     onOpenLocalFile: ws.handleOpenLocalFile,
-    onJumpToHeading: ws.handleJumpToHeading,
+    onJumpToHeading: handleJumpToHeading,
     onResetSamples: ws.handleResetSamples,
+    onOpenGlobalSearch: () => setGlobalSearchOpen(true),
   };
 
   const tocVisibilityClass =
@@ -124,6 +224,29 @@ export default function App() {
         onExportHtml={ws.handleExportHtml}
         onPrint={() => window.print()}
       />
+
+      {ws.effectiveViewMode !== 'harness' && (
+        <DocumentTabsBar
+          documents={ws.documents}
+          openTabIds={ws.openTabIds}
+          pinnedDocIds={ws.pinnedDocIds}
+          activeDocId={ws.activeDoc?.id ?? ''}
+          linkedDocIds={ws.linkedDocIds}
+          externalUpdatedDocIds={ws.externalUpdatedDocIds}
+          onSelectTab={ws.setActiveDocId}
+          onCloseTab={ws.handleCloseTab}
+          onTogglePinTab={ws.handleTogglePinTab}
+          onCloseUnpinnedTabs={ws.handleCloseUnpinnedTabs}
+        />
+      )}
+
+      {ws.effectiveViewMode !== 'harness' && ws.activeDoc && ws.activeExternalDiff && (
+        <ExternalUpdateBanner
+          snapshot={ws.activeExternalDiff}
+          onViewDiff={() => setDiffModalOpen(true)}
+          onDismiss={() => ws.dismissExternalDiff(ws.activeDoc!.id)}
+        />
+      )}
 
       <div className="flex-1 flex min-h-0 relative overflow-hidden">
         {ws.effectiveViewMode !== 'harness' && !ws.isNarrow && ws.prefs.sidebarOpen && (
@@ -211,16 +334,22 @@ export default function App() {
                 showTocToggle={ws.ast.outline.length >= 2}
                 pinnedToc={ws.prefs.pinnedToc}
                 onTogglePinnedToc={() => ws.updatePref('pinnedToc', !ws.prefs.pinnedToc)}
+                hasCollapsibleSections={collapsibleHeadingIds.length > 0}
+                allSectionsCollapsed={allSectionsCollapsed}
+                onToggleAllSections={handleToggleAllSections}
                 stats={ws.ast.stats}
               />
               <div className="flex-1 min-h-0 flex overflow-hidden">
                 <div className="flex-1 min-w-0 h-full overflow-hidden">
                   <MarkdownPreview
+                    docId={ws.activeDoc?.id}
                     ast={ws.ast}
                     readingWidth={ws.prefs.readingWidth}
                     readerFont={ws.prefs.readerFont}
                     theme={ws.prefs.theme}
                     mermaidPalette={ws.prefs.mermaidPalette}
+                    collapsedHeadings={collapsedHeadings}
+                    onToggleHeadingCollapse={handleToggleHeadingCollapse}
                     onToggleTask={ws.handleToggleTask}
                     onInsertStarter={() => ws.handleUpdateContent(STARTER_TEMPLATE)}
                     scrollRef={previewScrollRef}
@@ -231,7 +360,7 @@ export default function App() {
                   <TableOfContentsRail
                     outline={ws.ast.outline}
                     scrollContainerRef={previewScrollRef}
-                    onJumpToHeading={ws.handleJumpToHeading}
+                    onJumpToHeading={handleJumpToHeading}
                     responsiveVisibilityClass={tocVisibilityClass}
                   />
                 )}
@@ -251,6 +380,25 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {diffModalOpen && ws.activeDoc && ws.activeExternalDiff && (
+        <ExternalDiffModal
+          filename={ws.activeDoc.filename}
+          snapshot={ws.activeExternalDiff}
+          onRestorePrevious={() => {
+            ws.restoreExternalDiff(ws.activeDoc!.id);
+            setDiffModalOpen(false);
+          }}
+          onClose={() => setDiffModalOpen(false)}
+        />
+      )}
+
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        onSearch={(q) => scanner.searchContent(q, ws.documents)}
+        onSelectMatch={handleSelectSearchMatch}
+      />
     </div>
   );
 }

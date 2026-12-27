@@ -32,6 +32,7 @@ interface WorkspaceSidebarProps {
   onOpenLocalFile: () => Promise<'opened' | 'cancelled' | 'fallback'>;
   onJumpToHeading: (item: OutlineItem) => void;
   onResetSamples: () => void;
+  onOpenGlobalSearch: () => void;
   onCloseMobile?: () => void;
 }
 
@@ -61,6 +62,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onOpenLocalFile,
   onJumpToHeading,
   onResetSamples,
+  onOpenGlobalSearch,
   onCloseMobile,
 }) => {
   const [tab, setTab] = useState<'docs' | 'folders' | 'outline'>('docs');
@@ -283,6 +285,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             await onOpenFolderInHarness(folder);
             onCloseMobile?.();
           }}
+          onOpenGlobalSearch={onOpenGlobalSearch}
         />
       ) : (
         <OutlinePanel

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  FileSearch,
   FileText,
   Folder,
   FolderPlus,
@@ -32,6 +33,7 @@ interface ScannedFoldersPanelProps {
   onRemoveFolder: (rootPath: string) => Promise<void>;
   onOpenEntry: (entry: ScannedMarkdownEntry) => Promise<void>;
   onOpenFolderInHarness: (folder: WatchedFolder) => Promise<void>;
+  onOpenGlobalSearch: () => void;
 }
 
 const TreeNodeView: React.FC<{
@@ -121,6 +123,7 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
   onRemoveFolder,
   onOpenEntry,
   onOpenFolderInHarness,
+  onOpenGlobalSearch,
 }) => {
   const [query, setQuery] = useState('');
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
@@ -192,13 +195,23 @@ export const ScannedFoldersPanel: React.FC<ScannedFoldersPanelProps> = ({
             <span>{isScanning ? 'Scanning…' : 'Scan folder'}</span>
           </button>
 
+          <button
+            type="button"
+            onClick={onOpenGlobalSearch}
+            aria-label="Search inside all scanned files"
+            title="Full-text search inside files (Ctrl+Shift+F)"
+            className="p-1.5 rounded-lg border border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#3F3F3C] dark:text-[#CBD5E1] hover:bg-[#FAFAF9] dark:hover:bg-[#1E2532] transition-colors shrink-0"
+          >
+            <FileSearch className="w-3.5 h-3.5" />
+          </button>
+
           {desktopMode && folders.length > 0 && (
             <button
               type="button"
               onClick={() => void onRescanDesktop()}
               aria-label="Rescan watched folders"
               title="Rescan all watched Windows folders"
-              className="p-1.5 rounded-lg border border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#3F3F3C] dark:text-[#CBD5E1] hover:bg-[#FAFAF9] dark:hover:bg-[#1E2532] transition-colors"
+              className="p-1.5 rounded-lg border border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#3F3F3C] dark:text-[#CBD5E1] hover:bg-[#FAFAF9] dark:hover:bg-[#1E2532] transition-colors shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
             </button>

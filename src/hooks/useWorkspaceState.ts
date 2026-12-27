@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   initMarkdownEngine,
   parseDocument,
@@ -6,13 +6,17 @@ import {
 } from '../engine/engineBridge';
 import { exportStandaloneHtml } from '../engine/htmlExport';
 import type { MarkdownDocument, OutlineItem, ViewMode } from '../engine/types';
+import type { ExternalDocumentSnapshot } from '../components/diff/ExternalChangeDiff';
 import { SEED_DOCUMENTS } from '../data/seedDocuments';
 import { downloadTextFile } from '../utils/browserDownload';
 import {
+  desktopOpenLocalFileByPath,
   desktopPickLocalMarkdownFile,
   desktopReadLocalFile,
+  desktopTakePendingLaunchFiles,
   desktopWriteLocalFile,
   isDesktopApp,
+  subscribeDesktopFileDrop,
   type ScannedMarkdownEntry,
 } from '../utils/desktopBridge';
 import {
@@ -34,9 +38,18 @@ import {
   loadStoredActiveDocId,
   loadStoredDocuments,
   loadStoredPreferences,
+  loadStoredTabState,
   persistStorageItem,
   type WorkspacePreferences,
 } from '../utils/storageBarricade';
+import {
+  closeTab,
+  closeUnpinnedTabs,
+  normalizeTabState,
+  openDocInTabs,
+  togglePinTab,
+  type TabState,
+} from '../utils/tabManager';
 import {
   createDocumentId,
   deriveTitleFromFilename,
@@ -58,10 +71,15 @@ function isNativeDiskSourcePath(sourcePath: string | undefined): sourcePath is s
   return Boolean(sourcePath && !sourcePath.startsWith('browser://'));
 }
 
+function isSupportedDropFile(path: string): boolean {
+  return /\.(md|markdown|mdc|txt)$/i.test(path.trim());
+}
+
 /**
- * Central workspace state controller: manages documents, active selection,
- * persisted UI preferences, local disk file handles & auto-save, live external
- * file reload when edited outside MD Perfect, AST parsing, and export actions.
+ * Central workspace state controller: manages documents, open/pinned tabs,
+ * active selection, persisted UI preferences, local disk handles & auto-save,
+ * live external file reload with diff snapshots, CLI/drag-drop opening,
+ * deferred AST parsing for large docs, and export actions.
  */
 export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOptions) {
   const [documents, setDocuments] = useState<MarkdownDocument[]>(() =>
@@ -70,6 +88,18 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const [activeDocId, setActiveDocId] = useState<string>(() =>
     loadStoredActiveDocId(SEED_DOCUMENTS[0].id),
   );
+  const [tabState, setTabState] = useState<TabState>(() => {
+    const initialDocs = loadStoredDocuments(SEED_DOCUMENTS);
+    const initialActive = loadStoredActiveDocId(initialDocs[0]?.id ?? SEED_DOCUMENTS[0].id);
+    const stored = loadStoredTabState();
+    const fallbackOpen = stored.openTabIds.length > 0 ? stored.openTabIds : [initialActive];
+    return normalizeTabState(
+      initialDocs.map((d) => d.id),
+      fallbackOpen,
+      stored.pinnedDocIds,
+      initialActive,
+    );
+  });
   const [prefs, setPrefs] = useState<WorkspacePreferences>(loadStoredPreferences);
   const [isNarrow, setIsNarrow] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < NARROW_BREAKPOINT_PX : false,
@@ -85,6 +115,9 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     }
     return initial;
   });
+  const [externalDiffByDoc, setExternalDiffByDoc] = useState<
+    Record<string, ExternalDocumentSnapshot>
+  >({});
   const [, setEngineVersion] = useState(0);
 
   const fileHandlesRef = useRef<Map<string, LocalFileHandle>>(new Map());
@@ -96,9 +129,11 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const autoSaveTimerRef = useRef<number | null>(null);
   const documentsRef = useRef<MarkdownDocument[]>(documents);
   const activeDocIdRef = useRef<string>(activeDocId);
+  const tabStateRef = useRef<TabState>(tabState);
 
   documentsRef.current = documents;
   activeDocIdRef.current = activeDocId;
+  tabStateRef.current = tabState;
 
   // Hydrate path maps from persisted documents on initial load
   useEffect(() => {
@@ -111,6 +146,28 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       }
     }
   }, []);
+
+  // Keep open/pinned tabs normalized whenever documents or activeDocId change
+  useEffect(() => {
+    const availableIds = documents.map((d) => d.id);
+    setTabState((prev) => {
+      const normalized = normalizeTabState(
+        availableIds,
+        prev.openTabIds,
+        prev.pinnedDocIds,
+        activeDocId,
+      );
+      if (
+        normalized.openTabIds.length === prev.openTabIds.length &&
+        normalized.pinnedDocIds.length === prev.pinnedDocIds.length &&
+        normalized.openTabIds.every((id, idx) => id === prev.openTabIds[idx]) &&
+        normalized.pinnedDocIds.every((id, idx) => id === prev.pinnedDocIds[idx])
+      ) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, [documents, activeDocId]);
 
   useEffect(() => {
     void initMarkdownEngine().then((kind) => {
@@ -150,6 +207,10 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     persistStorageItem(STORAGE_KEYS.prefs, JSON.stringify(prefs));
   }, [prefs]);
 
+  useEffect(() => {
+    persistStorageItem(STORAGE_KEYS.tabs, JSON.stringify(tabState));
+  }, [tabState]);
+
   const activeDoc = useMemo(
     () => documents.find((doc) => doc.id === activeDocId) ?? documents[0],
     [documents, activeDocId],
@@ -158,6 +219,15 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const activeDiskStatus: DiskSyncStatus = activeDoc
     ? (diskStatusByDoc[activeDoc.id] ?? 'unlinked')
     : 'unlinked';
+
+  const activeExternalDiff: ExternalDocumentSnapshot | null = activeDoc
+    ? (externalDiffByDoc[activeDoc.id] ?? null)
+    : null;
+
+  const externalUpdatedDocIds = useMemo(
+    () => new Set(Object.keys(externalDiffByDoc)),
+    [externalDiffByDoc],
+  );
 
   const linkedDocIds = useMemo(() => {
     const set = new Set<string>();
@@ -170,7 +240,9 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const effectiveViewMode: ViewMode =
     isNarrow && prefs.viewMode === 'split' ? 'read' : prefs.viewMode;
 
-  const ast = useMemo(() => parseDocument(activeDoc?.content ?? ''), [activeDoc?.content]);
+  // Defer parsing while typing rapidly so very large (50k+ word) docs keep input responsive
+  const deferredContent = useDeferredValue(activeDoc?.content ?? '');
+  const ast = useMemo(() => parseDocument(deferredContent), [deferredContent]);
 
   const updatePref = useCallback(
     <K extends keyof WorkspacePreferences>(key: K, value: WorkspacePreferences[K]) => {
@@ -178,6 +250,31 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     },
     [],
   );
+
+  const recordExternalSnapshot = useCallback((docId: string, before: string, after: string) => {
+    if (before === after) return;
+    setExternalDiffByDoc((prev) => {
+      const existing = prev[docId];
+      return {
+        ...prev,
+        [docId]: {
+          // Preserve initial `before` across sequential agent writes until dismissed
+          before: existing ? existing.before : before,
+          after,
+          updatedAt: Date.now(),
+        },
+      };
+    });
+  }, []);
+
+  const dismissExternalDiff = useCallback((docId: string) => {
+    setExternalDiffByDoc((prev) => {
+      if (!(docId in prev)) return prev;
+      const next = { ...prev };
+      delete next[docId];
+      return next;
+    });
+  }, []);
 
   const refreshSingleDocFromDisk = useCallback(
     async (doc: MarkdownDocument, forceHandleRead: boolean): Promise<boolean> => {
@@ -226,34 +323,41 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
         return false;
       }
 
-      let didUpdate = false;
+      const currentDocs = documentsRef.current;
+      const current = currentDocs.find((item) => item.id === doc.id);
+      const result = applyExternalContentUpdate(
+        currentDocs,
+        doc.id,
+        diskContent,
+        pendingAutoSaveDocIdsRef.current.has(doc.id),
+      );
+      if (!result.updated) {
+        return false;
+      }
+
+      documentsRef.current = result.docs;
       setDocuments((prev) => {
-        const result = applyExternalContentUpdate(
+        const applied = applyExternalContentUpdate(
           prev,
           doc.id,
           diskContent!,
           pendingAutoSaveDocIdsRef.current.has(doc.id),
         );
-        didUpdate = result.updated;
-        return result.updated ? result.docs : prev;
+        return applied.updated ? applied.docs : prev;
       });
 
-      if (didUpdate) {
-        setDiskStatusByDoc((prev) =>
-          prev[doc.id] === 'saved' ? prev : { ...prev, [doc.id]: 'saved' },
-        );
+      if (current) {
+        recordExternalSnapshot(doc.id, current.content, diskContent);
       }
+      setDiskStatusByDoc((prev) =>
+        prev[doc.id] === 'saved' ? prev : { ...prev, [doc.id]: 'saved' },
+      );
 
-      return didUpdate;
+      return true;
     },
-    [],
+    [recordExternalSnapshot],
   );
 
-  /**
-   * Checks open disk-backed documents (native Windows paths or browser File System
-   * Access handles) and updates their contents in place when modified externally
-   * (e.g. by Cursor or another IDE agent).
-   */
   const syncOpenDocumentsFromDisk = useCallback(
     async (changedPaths?: string[], targetDocId?: string) => {
       const snapshot = documentsRef.current;
@@ -287,77 +391,58 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     [refreshSingleDocFromDisk],
   );
 
-  /**
-   * When a user re-scans a folder in browser mode (`<input webkitdirectory>`),
-   * refreshes any already-open documents whose virtual `sourcePath` appears in the rescan.
-   */
-  const syncBrowserScannedContents = useCallback((fileContents: Record<string, string>) => {
-    const normalizedMap = new Map<string, string>();
-    for (const [path, text] of Object.entries(fileContents)) {
-      normalizedMap.set(normalizePathKey(path), text);
-    }
-    if (normalizedMap.size === 0) return;
+  const syncBrowserScannedContents = useCallback(
+    (fileContents: Record<string, string>) => {
+      const normalizedMap = new Map<string, string>();
+      for (const [path, text] of Object.entries(fileContents)) {
+        normalizedMap.set(normalizePathKey(path), text);
+      }
+      if (normalizedMap.size === 0) return;
 
-    setDocuments((prev) => {
-      let next = prev;
-      for (const doc of prev) {
+      const changedRecords: Array<{ id: string; before: string; after: string }> = [];
+      let nextSnapshot = documentsRef.current;
+      for (const doc of documentsRef.current) {
         const path = doc.sourcePath ?? scannedPathByDocRef.current.get(doc.id);
         if (!path) continue;
         const fresh = normalizedMap.get(normalizePathKey(path));
         if (fresh === undefined) continue;
         const res = applyExternalContentUpdate(
-          next,
+          nextSnapshot,
           doc.id,
           fresh,
           pendingAutoSaveDocIdsRef.current.has(doc.id),
         );
-        if (res.updated) next = res.docs;
+        if (res.updated) {
+          changedRecords.push({ id: doc.id, before: doc.content, after: fresh });
+          nextSnapshot = res.docs;
+        }
       }
-      return next;
-    });
-  }, []);
 
-  // Sync on startup (catches edits made while MD-Perfect.exe was closed),
-  // on window focus / tab visibility return, and via gentle polling while visible.
-  useEffect(() => {
-    if (isDesktopApp()) {
-      void syncOpenDocumentsFromDisk();
-    }
+      if (changedRecords.length === 0) return;
 
-    const handleWindowFocus = () => {
-      void syncOpenDocumentsFromDisk();
-    };
+      documentsRef.current = nextSnapshot;
+      setDocuments((prev) => {
+        let next = prev;
+        for (const rec of changedRecords) {
+          const res = applyExternalContentUpdate(
+            next,
+            rec.id,
+            rec.after,
+            pendingAutoSaveDocIdsRef.current.has(rec.id),
+          );
+          if (res.updated) {
+            next = res.docs;
+          }
+        }
+        return next;
+      });
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void syncOpenDocumentsFromDisk();
+      for (const rec of changedRecords) {
+        recordExternalSnapshot(rec.id, rec.before, rec.after);
       }
-    };
-
-    window.addEventListener('focus', handleWindowFocus);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const pollId = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      const currentActiveId = activeDocIdRef.current;
-      const active = documentsRef.current.find((d) => d.id === currentActiveId);
-      if (!active) return;
-
-      const hasNativePath =
-        isDesktopApp() &&
-        Boolean(desktopPathsRef.current.get(active.id) ?? (isNativeDiskSourcePath(active.sourcePath) ? active.sourcePath : undefined));
-      const hasHandle = fileHandlesRef.current.has(active.id);
-      if (hasNativePath || hasHandle) {
-        void refreshSingleDocFromDisk(active, false);
-      }
-    }, EXTERNAL_POLL_INTERVAL_MS);
-
-    return () => {
-      window.removeEventListener('focus', handleWindowFocus);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.clearInterval(pollId);
-    };
-  }, [syncOpenDocumentsFromDisk, refreshSingleDocFromDisk]);
+    },
+    [recordExternalSnapshot],
+  );
 
   const scheduleAutoSave = useCallback((docId: string, nextContent: string) => {
     const desktopPath = desktopPathsRef.current.get(docId);
@@ -420,6 +505,21 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     [activeDoc, scheduleAutoSave],
   );
 
+  const restoreExternalDiff = useCallback(
+    (docId: string) => {
+      const snapshot = externalDiffByDoc[docId];
+      if (!snapshot) return;
+      setDocuments((prev) =>
+        prev.map((doc) =>
+          doc.id === docId ? { ...doc, content: snapshot.before, updatedAt: Date.now() } : doc,
+        ),
+      );
+      scheduleAutoSave(docId, snapshot.before);
+      dismissExternalDiff(docId);
+    },
+    [externalDiffByDoc, scheduleAutoSave, dismissExternalDiff],
+  );
+
   const handleToggleTask = useCallback(
     (line: number) => {
       if (!activeDoc) return;
@@ -431,10 +531,36 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const handleSelectDoc = useCallback(
     (id: string) => {
       setActiveDocId(id);
+      setTabState((prev) => openDocInTabs(prev, id));
       void syncOpenDocumentsFromDisk(undefined, id);
     },
     [syncOpenDocumentsFromDisk],
   );
+
+  const handleCloseTab = useCallback((id: string) => {
+    const { nextState, nextActiveId } = closeTab(tabStateRef.current, id, activeDocIdRef.current);
+    tabStateRef.current = nextState;
+    setTabState(nextState);
+    if (nextActiveId !== activeDocIdRef.current) {
+      setActiveDocId(nextActiveId);
+    }
+  }, []);
+
+  const handleTogglePinTab = useCallback((id: string) => {
+    setTabState((prev) => togglePinTab(prev, id));
+  }, []);
+
+  const handleCloseUnpinnedTabs = useCallback(() => {
+    const { nextState, nextActiveId } = closeUnpinnedTabs(
+      tabStateRef.current,
+      activeDocIdRef.current,
+    );
+    tabStateRef.current = nextState;
+    setTabState(nextState);
+    if (nextActiveId !== activeDocIdRef.current) {
+      setActiveDocId(nextActiveId);
+    }
+  }, []);
 
   const handleCreateDoc = useCallback(() => {
     const nextNumber = documents.length + 1;
@@ -446,8 +572,11 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       content: `# Untitled Document ${nextNumber}\n\n`,
       updatedAt: Date.now(),
     };
-    setDocuments((prev) => [newDoc, ...prev]);
+    const nextDocs = [newDoc, ...documentsRef.current];
+    documentsRef.current = nextDocs;
+    setDocuments(nextDocs);
     setActiveDocId(id);
+    setTabState((prev) => openDocInTabs(prev, id));
     if (isNarrow) {
       updatePref('viewMode', 'write');
       setMobileDrawerOpen(false);
@@ -474,22 +603,25 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       scannedPathByDocRef.current.delete(id);
       pendingAutoSaveDocIdsRef.current.delete(id);
       recentSelfWriteRef.current.delete(id);
+      dismissExternalDiff(id);
       setDiskStatusByDoc((prev) => {
         const next = { ...prev };
         delete next[id];
         return next;
       });
+      documentsRef.current = remaining;
       setDocuments(remaining);
       if (activeDocId === id) {
         setActiveDocId(remaining[0].id);
       }
     },
-    [documents, activeDocId],
+    [documents, activeDocId, dismissExternalDiff],
   );
 
   const handleImportFile = useCallback(
     (filename: string, content: string, handle?: LocalFileHandle, sourcePath?: string) => {
-      const result = upsertDocument(documentsRef.current, {
+      const existingBefore = documentsRef.current;
+      const result = upsertDocument(existingBefore, {
         filename,
         content,
         sourcePath,
@@ -498,6 +630,13 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       });
 
       const targetId = result.docId;
+      if (result.replaced) {
+        const prevDoc = existingBefore.find((d) => d.id === targetId);
+        if (prevDoc && prevDoc.content !== content) {
+          recordExternalSnapshot(targetId, prevDoc.content, content);
+        }
+      }
+
       if (sourcePath) {
         scannedPathByDocRef.current.set(targetId, sourcePath);
         if (isDesktopApp() && isNativeDiskSourcePath(sourcePath)) {
@@ -517,9 +656,77 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       documentsRef.current = result.docs;
       setDocuments(result.docs);
       setActiveDocId(targetId);
+      setTabState((prev) => openDocInTabs(prev, targetId));
     },
-    [],
+    [recordExternalSnapshot],
   );
+
+  // Sync on startup, open CLI "Open With" launch files, subscribe to native drag-drop,
+  // sync on window focus / visibility return, and gently poll active disk-linked docs.
+  useEffect(() => {
+    let unlistenDrop: (() => void) | null = null;
+
+    if (isDesktopApp()) {
+      void desktopTakePendingLaunchFiles().then((launchFiles) => {
+        for (const f of launchFiles) {
+          handleImportFile(f.filename, f.content, undefined, f.path);
+        }
+      });
+
+      void subscribeDesktopFileDrop((paths) => {
+        const mdPaths = paths.filter(isSupportedDropFile);
+        for (const p of mdPaths) {
+          void desktopOpenLocalFileByPath(p)
+            .then((opened) => {
+              handleImportFile(opened.filename, opened.content, undefined, opened.path);
+            })
+            .catch(() => {});
+        }
+      }).then((fn) => {
+        unlistenDrop = fn;
+      });
+
+      void syncOpenDocumentsFromDisk();
+    }
+
+    const handleWindowFocus = () => {
+      void syncOpenDocumentsFromDisk();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncOpenDocumentsFromDisk();
+      }
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const currentActiveId = activeDocIdRef.current;
+      const active = documentsRef.current.find((d) => d.id === currentActiveId);
+      if (!active) return;
+
+      const hasNativePath =
+        isDesktopApp() &&
+        Boolean(
+          desktopPathsRef.current.get(active.id) ??
+            (isNativeDiskSourcePath(active.sourcePath) ? active.sourcePath : undefined),
+        );
+      const hasHandle = fileHandlesRef.current.has(active.id);
+      if (hasNativePath || hasHandle) {
+        void refreshSingleDocFromDisk(active, false);
+      }
+    }, EXTERNAL_POLL_INTERVAL_MS);
+
+    return () => {
+      unlistenDrop?.();
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.clearInterval(pollId);
+    };
+  }, [handleImportFile, syncOpenDocumentsFromDisk, refreshSingleDocFromDisk]);
 
   const handleOpenLocalFile = useCallback(async (): Promise<'opened' | 'cancelled' | 'fallback'> => {
     if (isDesktopApp()) {
@@ -552,7 +759,8 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
   const handleOpenScannedFile = useCallback(
     (entry: ScannedMarkdownEntry, content: string, isNativeDiskPath: boolean) => {
-      const result = upsertDocument(documentsRef.current, {
+      const existingBefore = documentsRef.current;
+      const result = upsertDocument(existingBefore, {
         filename: entry.filename,
         content,
         sourcePath: entry.path,
@@ -561,6 +769,13 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       });
 
       const targetId = result.docId;
+      if (result.replaced) {
+        const prevDoc = existingBefore.find((d) => d.id === targetId);
+        if (prevDoc && prevDoc.content !== content) {
+          recordExternalSnapshot(targetId, prevDoc.content, content);
+        }
+      }
+
       scannedPathByDocRef.current.set(targetId, entry.path);
       if (isNativeDiskPath) {
         desktopPathsRef.current.set(targetId, entry.path);
@@ -569,8 +784,9 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       documentsRef.current = result.docs;
       setDocuments(result.docs);
       setActiveDocId(targetId);
+      setTabState((prev) => openDocInTabs(prev, targetId));
     },
-    [],
+    [recordExternalSnapshot],
   );
 
   const handleSaveToDisk = useCallback(async () => {
@@ -670,9 +886,41 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     pendingAutoSaveDocIdsRef.current.clear();
     recentSelfWriteRef.current.clear();
     setDiskStatusByDoc({});
+    setExternalDiffByDoc({});
+    documentsRef.current = SEED_DOCUMENTS;
     setDocuments(SEED_DOCUMENTS);
     setActiveDocId(SEED_DOCUMENTS[0].id);
+    setTabState({ openTabIds: [SEED_DOCUMENTS[0].id], pinnedDocIds: [] });
   }, []);
+
+  const handleJumpToLine = useCallback(
+    (line: number) => {
+      const textarea = editorRef.current;
+      if (textarea) {
+        textarea.scrollTop = Math.max(
+          0,
+          (line - JUMP_SCROLL_CONTEXT_LINES) * EDITOR_LINE_HEIGHT_PX,
+        );
+      }
+      const previewRoot = previewRef.current;
+      if (previewRoot) {
+        const lineNodes = Array.from(previewRoot.querySelectorAll<HTMLElement>('[data-source-line]'));
+        let best: HTMLElement | null = null;
+        let bestDist = Infinity;
+        for (const el of lineNodes) {
+          const elLine = Number(el.dataset.sourceLine);
+          if (!Number.isFinite(elLine)) continue;
+          const dist = Math.abs(elLine - line);
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = el;
+          }
+        }
+        best?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    },
+    [editorRef, previewRef],
+  );
 
   const handleJumpToHeading = useCallback(
     (item: OutlineItem) => {
@@ -716,6 +964,8 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     activeDoc,
     activeDocId,
     activeScannedPath,
+    openTabIds: tabState.openTabIds,
+    pinnedDocIds: tabState.pinnedDocIds,
     setActiveDocId: handleSelectDoc,
     prefs,
     updatePref,
@@ -725,9 +975,16 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     effectiveViewMode,
     ast,
     activeDiskStatus,
+    activeExternalDiff,
+    externalUpdatedDocIds,
+    dismissExternalDiff,
+    restoreExternalDiff,
     linkedDocIds,
     syncOpenDocumentsFromDisk,
     syncBrowserScannedContents,
+    handleCloseTab,
+    handleTogglePinTab,
+    handleCloseUnpinnedTabs,
     handleUpdateContent,
     handleToggleTask,
     handleCreateDoc,
@@ -738,6 +995,7 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     handleOpenScannedFile,
     handleSaveToDisk,
     handleResetSamples,
+    handleJumpToLine,
     handleJumpToHeading,
     handleExportMarkdown,
     handleExportHtml,

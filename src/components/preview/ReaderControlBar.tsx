@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link2, ListTree, Palette, Unlink2 } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown, Link2, ListTree, Palette, Unlink2 } from 'lucide-react';
 import type { DocumentStats, MermaidPalette, ReaderFont, ReadingWidth } from '../../engine/types';
 
 interface ReaderControlBarProps {
@@ -15,6 +15,9 @@ interface ReaderControlBarProps {
   showTocToggle: boolean;
   pinnedToc: boolean;
   onTogglePinnedToc: () => void;
+  hasCollapsibleSections?: boolean;
+  allSectionsCollapsed?: boolean;
+  onToggleAllSections?: () => void;
   stats: DocumentStats;
 }
 
@@ -44,6 +47,9 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
   showTocToggle,
   pinnedToc,
   onTogglePinnedToc,
+  hasCollapsibleSections,
+  allSectionsCollapsed,
+  onToggleAllSections,
   stats,
 }) => {
   return (
@@ -142,6 +148,29 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
           >
             {syncScroll ? <Link2 className="w-3.5 h-3.5" /> : <Unlink2 className="w-3.5 h-3.5" />}
             <span className="hidden xl:inline">Sync</span>
+          </button>
+        )}
+
+        {hasCollapsibleSections && onToggleAllSections && (
+          <button
+            type="button"
+            onClick={onToggleAllSections}
+            aria-label={allSectionsCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+            title={allSectionsCollapsed ? 'Expand all sections' : 'Collapse all sections'}
+            className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              allSectionsCollapsed
+                ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
+                : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
+            }`}
+          >
+            {allSectionsCollapsed ? (
+              <ChevronsUpDown className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronsDownUp className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden xl:inline">
+              {allSectionsCollapsed ? 'Expand' : 'Fold'}
+            </span>
           </button>
         )}
 

@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MarkdownDocument } from '../engine/types';
 import {
   desktopPickAndAddFolder,
   desktopReadLocalFile,
   desktopRemoveWatchedFolder,
   desktopScanFolderContents,
   desktopScanWatchedFolders,
+  desktopSearchWatchedFolders,
   isDesktopApp,
   subscribeDesktopFolderChanges,
   type ScannedMarkdownEntry,
   type WatchedFolder,
 } from '../utils/desktopBridge';
+import { normalizePathKey } from '../utils/documentSync';
+import { searchTextCorpus, type ContentSearchMatch } from '../utils/folderSearch';
 import { scanBrowserFilesIntoFolder } from '../utils/folderTree';
 
 interface UseFolderScannerOptions {
@@ -168,6 +172,53 @@ export function useFolderScanner(options: UseFolderScannerOptions = {}) {
     [desktopMode],
   );
 
+  const searchContent = useCallback(
+    async (query: string, workspaceDocs: MarkdownDocument[]): Promise<ContentSearchMatch[]> => {
+      const folderMatches: ContentSearchMatch[] = [];
+
+      if (desktopMode) {
+        try {
+          const nativeHits = await desktopSearchWatchedFolders(query, 150);
+          folderMatches.push(
+            ...nativeHits.map((hit) => ({ ...hit, source: 'folder' as const })),
+          );
+        } catch {
+          // Fall back gracefully to open workspace docs
+        }
+      } else {
+        const browserSources = entries
+          .filter((entry) => typeof browserContentsRef.current[entry.path] === 'string')
+          .map((entry) => ({
+            path: entry.path,
+            relativePath: entry.relativePath,
+            rootName: entry.rootName,
+            filename: entry.filename,
+            content: browserContentsRef.current[entry.path],
+            source: 'folder' as const,
+          }));
+        folderMatches.push(...searchTextCorpus(browserSources, query, 150));
+      }
+
+      // Also search open workspace docs that are not already represented in scanned folders
+      const coveredPaths = new Set(entries.map((entry) => normalizePathKey(entry.path)));
+      const workspaceSources = workspaceDocs
+        .filter((doc) => !doc.sourcePath || !coveredPaths.has(normalizePathKey(doc.sourcePath)))
+        .map((doc) => ({
+          path: doc.sourcePath ?? `workspace://${doc.id}`,
+          relativePath: doc.filename,
+          rootName: 'Open docs',
+          filename: doc.filename,
+          content: doc.content,
+          source: 'workspace' as const,
+          docId: doc.id,
+        }));
+
+      const workspaceMatches = searchTextCorpus(workspaceSources, query, 60);
+      return [...folderMatches, ...workspaceMatches].slice(0, 180);
+    },
+    [desktopMode, entries],
+  );
+
   return {
     desktopMode,
     folders,
@@ -181,5 +232,6 @@ export function useFolderScanner(options: UseFolderScannerOptions = {}) {
     removeFolder,
     readEntryContent,
     loadFolderFileMapForHarness,
+    searchContent,
   };
 }
