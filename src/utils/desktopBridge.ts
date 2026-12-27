@@ -32,6 +32,12 @@ export interface DesktopScanResult {
   entries: ScannedMarkdownEntry[];
 }
 
+export interface PickedDesktopMarkdownFile {
+  path: string;
+  filename: string;
+  content: string;
+}
+
 interface TauriGlobal {
   core?: {
     invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
@@ -75,6 +81,11 @@ export async function getDesktopRuntimeInfo(): Promise<DesktopRuntimeInfo | null
   }
 }
 
+export async function desktopPickLocalMarkdownFile(): Promise<PickedDesktopMarkdownFile | null> {
+  if (!isDesktopApp()) return null;
+  return invokeDesktop<PickedDesktopMarkdownFile | null>('pick_local_markdown_file');
+}
+
 export async function desktopPickAndAddFolder(): Promise<WatchedFolder | null> {
   if (!isDesktopApp()) return null;
   return invokeDesktop<WatchedFolder | null>('pick_and_add_folder');
@@ -107,13 +118,19 @@ export async function desktopWriteLocalFile(path: string, content: string): Prom
 }
 
 export async function subscribeDesktopFolderChanges(
-  onChange: () => void,
+  onChange: (changedPaths: string[]) => void,
 ): Promise<(() => void) | null> {
   if (!isDesktopApp() || !window.__TAURI__?.event?.listen) return null;
   try {
-    return await window.__TAURI__.event.listen('md-perfect://folders-changed', () => {
-      onChange();
-    });
+    return await window.__TAURI__.event.listen<unknown>(
+      'md-perfect://folders-changed',
+      (event) => {
+        const paths = Array.isArray(event.payload)
+          ? event.payload.filter((item): item is string => typeof item === 'string')
+          : [];
+        onChange(paths);
+      },
+    );
   } catch {
     return null;
   }

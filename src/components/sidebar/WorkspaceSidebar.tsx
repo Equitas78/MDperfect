@@ -189,7 +189,8 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".md,.markdown,.txt"
+                accept=".md,.markdown,.mdc,.txt"
+                data-testid="sidebar-file-input"
                 onChange={handleFileChange}
                 className="hidden"
               />

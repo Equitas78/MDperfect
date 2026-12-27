@@ -126,6 +126,7 @@ export interface MarkdownDocument {
   filename: string;
   content: string;
   updatedAt: number;
+  sourcePath?: string;
 }
 
 export type ViewMode = 'split' | 'read' | 'write' | 'harness';

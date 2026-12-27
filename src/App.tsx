@@ -29,7 +29,14 @@ export default function App() {
     previewRef: previewScrollRef,
   });
 
-  const scanner = useFolderScanner();
+  const scanner = useFolderScanner({
+    onDesktopFilesChanged: (changedPaths) => {
+      void ws.syncOpenDocumentsFromDisk(changedPaths);
+    },
+    onBrowserFolderRescanned: (fileContents) => {
+      ws.syncBrowserScannedContents(fileContents);
+    },
+  });
 
   const { handleEditorScroll, handlePreviewScroll } = useScrollSync({
     enabled: ws.prefs.syncScroll && ws.effectiveViewMode === 'split',

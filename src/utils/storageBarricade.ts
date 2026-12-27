@@ -6,6 +6,7 @@ import type {
   ThemeMode,
   ViewMode,
 } from '../engine/types';
+import { dedupeStoredDocuments } from './documentSync';
 import { normalizeMarkdownFilename } from './textUtils';
 
 export const STORAGE_KEYS = {
@@ -141,16 +142,23 @@ export function sanitizeStoredDocuments(
     if (!isValidStoredDocument(item)) continue;
     if (seenIds.has(item.id)) continue;
     seenIds.add(item.id);
+    const rawSourcePath = (item as { sourcePath?: unknown }).sourcePath;
+    const sourcePath =
+      typeof rawSourcePath === 'string' && rawSourcePath.trim().length > 0
+        ? rawSourcePath.trim()
+        : undefined;
     valid.push({
       id: item.id,
       title: item.title.trim() || 'Untitled Document',
       filename: normalizeMarkdownFilename(item.filename),
       content: item.content,
       updatedAt: item.updatedAt,
+      ...(sourcePath ? { sourcePath } : {}),
     });
   }
 
-  return valid.length > 0 ? valid : fallback;
+  const deduped = dedupeStoredDocuments(valid);
+  return deduped.length > 0 ? deduped : fallback;
 }
 
 export function loadStoredDocuments(fallback: MarkdownDocument[]): MarkdownDocument[] {

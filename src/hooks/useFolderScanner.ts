@@ -12,12 +12,17 @@ import {
 } from '../utils/desktopBridge';
 import { scanBrowserFilesIntoFolder } from '../utils/folderTree';
 
+interface UseFolderScannerOptions {
+  onDesktopFilesChanged?: (changedPaths: string[]) => void;
+  onBrowserFolderRescanned?: (fileContents: Record<string, string>) => void;
+}
+
 /**
  * Manages multi-folder recursive `.md`/`.mdc` scanning across both:
  * - Native `MD-Perfect.exe` (persisted Windows folders + real-time Rust file watcher)
  * - Browser preview fallback (`<input webkitdirectory>`)
  */
-export function useFolderScanner() {
+export function useFolderScanner(options: UseFolderScannerOptions = {}) {
   const [folders, setFolders] = useState<WatchedFolder[]>([]);
   const [entries, setEntries] = useState<ScannedMarkdownEntry[]>([]);
   const [isScanning, setIsScanning] = useState(false);
@@ -25,6 +30,8 @@ export function useFolderScanner() {
 
   const browserContentsRef = useRef<Record<string, string>>({});
   const browserHarnessMapsRef = useRef<Record<string, Record<string, string>>>({});
+  const callbacksRef = useRef(options);
+  callbacksRef.current = options;
   const desktopMode = isDesktopApp();
 
   const rescanDesktop = useCallback(async () => {
@@ -47,8 +54,9 @@ export function useFolderScanner() {
     void rescanDesktop();
 
     let unlisten: (() => void) | null = null;
-    void subscribeDesktopFolderChanges(() => {
+    void subscribeDesktopFolderChanges((changedPaths) => {
       void rescanDesktop();
+      callbacksRef.current.onDesktopFilesChanged?.(changedPaths);
     }).then((fn) => {
       unlisten = fn;
     });
@@ -97,6 +105,7 @@ export function useFolderScanner() {
         const withoutOld = prev.filter((e) => e.rootPath !== scanned.folder.path);
         return [...scanned.entries, ...withoutOld];
       });
+      callbacksRef.current.onBrowserFolderRescanned?.(scanned.fileContents);
     } catch (err) {
       setScanError(err instanceof Error ? err.message : 'Failed to scan selected folder.');
     } finally {

@@ -94,7 +94,7 @@ pub fn normalize_folder_entry(raw_path: &Path) -> Result<WatchedFolder, String> 
     })
 }
 
-fn strip_windows_verbatim_prefix(path: &Path) -> String {
+pub fn strip_windows_verbatim_prefix(path: &Path) -> String {
     let raw = path.to_string_lossy().to_string();
     if let Some(stripped) = raw.strip_prefix(r"\\?\") {
         if !stripped.starts_with("UNC\\") {
@@ -102,6 +102,16 @@ fn strip_windows_verbatim_prefix(path: &Path) -> String {
         }
     }
     raw
+}
+
+pub fn normalize_file_path(raw_path: &Path) -> Result<PathBuf, String> {
+    if !raw_path.exists() {
+        return Err(format!("File does not exist: {}", raw_path.display()));
+    }
+    if !raw_path.is_file() {
+        return Err(format!("Path is not a regular file: {}", raw_path.display()));
+    }
+    fs::canonicalize(raw_path).map_err(|e| format!("Failed to resolve file path: {}", e))
 }
 
 pub fn load_persisted_folders(config_path: &Path) -> Vec<WatchedFolder> {
@@ -123,6 +133,31 @@ pub fn save_persisted_folders(config_path: &Path, folders: &[WatchedFolder]) -> 
     let json = serde_json::to_string_pretty(folders)
         .map_err(|e| format!("Failed to serialize watched folders: {}", e))?;
     fs::write(config_path, json).map_err(|e| format!("Failed to write watched folders: {}", e))
+}
+
+pub fn load_persisted_files(config_path: &Path) -> Vec<PathBuf> {
+    let Ok(raw) = fs::read_to_string(config_path) else {
+        return Vec::new();
+    };
+    let parsed: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    parsed
+        .into_iter()
+        .filter_map(|p| normalize_file_path(Path::new(&p)).ok())
+        .collect()
+}
+
+pub fn save_persisted_files(config_path: &Path, files: &[PathBuf]) -> Result<(), String> {
+    if let Some(parent) = config_path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create app data directory: {}", e))?;
+    }
+    let serialized: Vec<String> = files
+        .iter()
+        .map(|p| strip_windows_verbatim_prefix(p))
+        .collect();
+    let json = serde_json::to_string_pretty(&serialized)
+        .map_err(|e| format!("Failed to serialize opened files: {}", e))?;
+    fs::write(config_path, json).map_err(|e| format!("Failed to write opened files: {}", e))
 }
 
 /// Scans all registered folders recursively for `.md`, `.markdown`, and `.mdc` files.
@@ -278,11 +313,36 @@ fn ensure_root_allowed(target: &Path, allowed_roots: &[WatchedFolder]) -> Result
     Err("Access denied: file is outside configured watched folders.".to_string())
 }
 
+fn ensure_file_allowed(
+    target: &Path,
+    allowed_roots: &[WatchedFolder],
+    allowed_files: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let canonical_target = fs::canonicalize(target)
+        .map_err(|e| format!("Cannot resolve path {}: {}", target.display(), e))?;
+    for root in allowed_roots {
+        if let Ok(canonical_root) = fs::canonicalize(&root.path) {
+            if canonical_target.starts_with(&canonical_root) {
+                return Ok(canonical_target);
+            }
+        }
+    }
+    for allowed_file in allowed_files {
+        if let Ok(canonical_allowed) = fs::canonicalize(allowed_file) {
+            if canonical_target == canonical_allowed {
+                return Ok(canonical_target);
+            }
+        }
+    }
+    Err("Access denied: file is outside configured watched folders or opened files.".to_string())
+}
+
 pub fn read_file_within_roots(
     file_path: &str,
     allowed_roots: &[WatchedFolder],
+    allowed_files: &[PathBuf],
 ) -> Result<String, String> {
-    let canonical = ensure_root_allowed(Path::new(file_path), allowed_roots)?;
+    let canonical = ensure_file_allowed(Path::new(file_path), allowed_roots, allowed_files)?;
     let meta = fs::metadata(&canonical).map_err(|e| format!("Cannot inspect file: {}", e))?;
     if !meta.is_file() {
         return Err("Target path is not a regular file.".to_string());
@@ -297,8 +357,9 @@ pub fn write_file_within_roots(
     file_path: &str,
     content: &str,
     allowed_roots: &[WatchedFolder],
+    allowed_files: &[PathBuf],
 ) -> Result<(), String> {
-    let canonical = ensure_root_allowed(Path::new(file_path), allowed_roots)?;
+    let canonical = ensure_file_allowed(Path::new(file_path), allowed_roots, allowed_files)?;
     let ext = canonical
         .extension()
         .and_then(|s| s.to_str())
@@ -315,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_path_outside_allowed_roots() {
+    fn rejects_path_outside_allowed_roots_and_permits_opened_file() {
         let temp = std::env::temp_dir().join("md_perfect_scanner_test");
         let allowed_dir = temp.join("allowed");
         let outside_file = temp.join("secret.md");
@@ -323,8 +384,16 @@ mod tests {
         let _ = fs::write(&outside_file, "# Secret");
 
         let root = normalize_folder_entry(&allowed_dir).expect("valid root");
-        let result = read_file_within_roots(&outside_file.to_string_lossy(), &[root]);
-        assert!(result.is_err());
+        let rejected = read_file_within_roots(&outside_file.to_string_lossy(), &[root.clone()], &[]);
+        assert!(rejected.is_err());
+
+        let allowed_file = normalize_file_path(&outside_file).expect("valid file");
+        let permitted = read_file_within_roots(
+            &outside_file.to_string_lossy(),
+            &[root],
+            &[allowed_file],
+        );
+        assert_eq!(permitted.expect("should read opened file"), "# Secret");
 
         let _ = fs::remove_dir_all(&temp);
     }
