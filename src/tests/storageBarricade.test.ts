@@ -46,6 +46,7 @@ test('filters corrupted stored documents, deduplicates IDs, and normalizes filen
   ];
 
   assert.deepEqual(sanitizeStoredDocuments('bad-json', fallback), fallback);
+  assert.deepEqual(sanitizeStoredDocuments([], fallback), []);
   assert.deepEqual(
     sanitizeStoredDocuments([{ id: '', title: 'Missing fields' }], fallback),
     fallback,

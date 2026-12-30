@@ -22,6 +22,7 @@ const LARGE_DOC_BLOCK_THRESHOLD = 40;
 
 interface MarkdownPreviewProps {
   docId?: string;
+  hasDocument?: boolean;
   ast: DocumentAst;
   readingWidth: ReadingWidth;
   readerFont: ReaderFont;
@@ -31,12 +32,14 @@ interface MarkdownPreviewProps {
   onToggleHeadingCollapse?: (headingId: string) => void;
   onToggleTask: (line: number) => void;
   onInsertStarter?: () => void;
+  onCreateDoc?: () => void;
   scrollRef: React.RefObject<HTMLDivElement | null>;
   onScroll?: () => void;
 }
 
 export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   docId,
+  hasDocument = true,
   ast,
   readingWidth,
   readerFont,
@@ -46,6 +49,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   onToggleHeadingCollapse,
   onToggleTask,
   onInsertStarter,
+  onCreateDoc,
   scrollRef,
   onScroll,
 }) => {
@@ -126,20 +130,33 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                 <FileText className="w-5 h-5" />
               </div>
               <h2 className="font-sans text-base font-semibold text-[#141413] dark:text-[#ECEFF4]">
-                Empty document
+                {hasDocument ? 'Empty document' : 'No document open'}
               </h2>
               <p className="mt-1.5 text-sm text-[#63635E] dark:text-[#94A3B8]">
-                Start writing Markdown in the editor or insert a structured starter template with
-                headings, tables, and a Mermaid diagram.
+                {hasDocument
+                  ? 'Start writing Markdown in the editor or insert a structured starter template with headings, tables, and a Mermaid diagram.'
+                  : 'Open a Markdown file from your computer, pick one from Folders, or create a new document to start writing.'}
               </p>
-              {onInsertStarter && (
-                <button
-                  type="button"
-                  onClick={onInsertStarter}
-                  className="mt-5 px-4 py-2 text-xs font-medium rounded-lg bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
-                >
-                  Insert starter template
-                </button>
+              {hasDocument ? (
+                onInsertStarter && (
+                  <button
+                    type="button"
+                    onClick={onInsertStarter}
+                    className="mt-5 px-4 py-2 text-xs font-medium rounded-lg bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    Insert starter template
+                  </button>
+                )
+              ) : (
+                onCreateDoc && (
+                  <button
+                    type="button"
+                    onClick={onCreateDoc}
+                    className="mt-5 px-4 py-2 text-xs font-medium rounded-lg bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    New document
+                  </button>
+                )
               )}
             </div>
           ) : (

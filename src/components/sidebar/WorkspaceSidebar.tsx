@@ -1,5 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { FileText, FolderOpen, FolderSearch, ListTree, Plus, RotateCcw, Search } from 'lucide-react';
+import {
+  FileText,
+  FolderOpen,
+  FolderSearch,
+  ListTree,
+  ListX,
+  Plus,
+  RotateCcw,
+  Search,
+} from 'lucide-react';
 import type { MarkdownDocument, OutlineItem } from '../../engine/types';
 import type { ScannedMarkdownEntry, WatchedFolder } from '../../utils/desktopBridge';
 import { DocumentListItem } from './DocumentListItem';
@@ -28,6 +37,7 @@ interface WorkspaceSidebarProps {
   onCreateDoc: () => void;
   onRenameDoc: (id: string, title: string, filename: string) => void;
   onDeleteDoc: (id: string) => void;
+  onClearAllDocs: () => void;
   onImportFile: (filename: string, content: string) => void;
   onOpenLocalFile: () => Promise<'opened' | 'cancelled' | 'fallback'>;
   onJumpToHeading: (item: OutlineItem) => void;
@@ -58,6 +68,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   onCreateDoc,
   onRenameDoc,
   onDeleteDoc,
+  onClearAllDocs,
   onImportFile,
   onOpenLocalFile,
   onJumpToHeading,
@@ -70,6 +81,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const filteredDocs = useMemo(() => {
@@ -214,9 +226,82 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
             </div>
           </div>
 
+          {/* Open list header + quick Clear all */}
+          {documents.length > 0 && (
+            <div className="px-3 py-1.5 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#EFEFEB]/60 dark:bg-[#10141C]">
+              {confirmClearAll ? (
+                <div
+                  data-testid="confirm-clear-docs-bar"
+                  className="py-0.5 space-y-1.5 text-[11px]"
+                >
+                  <div className="text-[#141413] dark:text-[#ECEFF4] font-medium leading-snug">
+                    Remove all {documents.length} from sidebar?
+                    <span className="block text-[10px] font-normal text-[#787872] dark:text-[#7D8590]">
+                      Original files on disk stay untouched.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearAllDocs();
+                        setConfirmClearAll(false);
+                        setConfirmDeleteId(null);
+                        setEditingId(null);
+                        setQuery('');
+                      }}
+                      className="px-2 py-0.5 rounded bg-rose-600 text-white font-medium hover:bg-rose-700 transition-colors"
+                    >
+                      Clear list
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      className="px-2 py-0.5 rounded text-[#63635E] dark:text-[#94A3B8] hover:bg-[#E5E5E1] dark:hover:bg-[#1E2532] transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#787872] dark:text-[#7D8590]">
+                  <span className="tabular-nums">
+                    {documents.length} {documents.length === 1 ? 'open doc' : 'open docs'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmClearAll(true);
+                      setConfirmDeleteId(null);
+                    }}
+                    aria-label="Clear all open documents from sidebar"
+                    title="Remove all open docs from sidebar (files on disk are not deleted)"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[#63635E] dark:text-[#94A3B8] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-[#E5E5E1]/80 dark:hover:bg-[#1E2532] transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ListX className="w-3.5 h-3.5" />
+                    <span>Clear all</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Document List */}
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {filteredDocs.length === 0 ? (
+            {documents.length === 0 ? (
+              <div
+                data-testid="sidebar-docs-empty"
+                className="px-3 py-10 text-center space-y-2"
+              >
+                <div className="text-xs font-medium text-[#3F3F3C] dark:text-[#CBD5E1]">
+                  No open documents
+                </div>
+                <p className="text-[11px] leading-relaxed text-[#787872] dark:text-[#7D8590]">
+                  Open a file from disk, browse Folders, or start a new document. Clearing never
+                  deletes files on disk.
+                </p>
+              </div>
+            ) : filteredDocs.length === 0 ? (
               <div className="px-3 py-8 text-center text-xs text-[#63635E] dark:text-[#94A3B8]">
                 No documents match &ldquo;{query}&rdquo;.
               </div>
@@ -230,7 +315,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   isEditing={editingId === doc.id}
                   draftTitle={draftTitle}
                   isConfirmingDelete={confirmDeleteId === doc.id}
-                  canDelete={documents.length > 1}
+                  canDelete={true}
                   onSelect={() => {
                     onSelectDoc(doc.id);
                     onCloseMobile?.();
@@ -239,9 +324,10 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
                   onChangeDraftTitle={setDraftTitle}
                   onCommitRename={() => commitRename(doc)}
                   onCancelRename={() => setEditingId(null)}
-                  onToggleDeleteConfirm={() =>
-                    setConfirmDeleteId(confirmDeleteId === doc.id ? null : doc.id)
-                  }
+                  onToggleDeleteConfirm={() => {
+                    setConfirmClearAll(false);
+                    setConfirmDeleteId(confirmDeleteId === doc.id ? null : doc.id);
+                  }}
                   onConfirmDelete={() => {
                     onDeleteDoc(doc.id);
                     setConfirmDeleteId(null);
@@ -253,10 +339,15 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </div>
 
           <div className="p-3 border-t border-[#E5E5E1] dark:border-[#232936] flex items-center justify-between text-[11px] text-[#787872] dark:text-[#7D8590]">
-            <span className="tabular-nums">{documents.length} local files</span>
+            <span className="tabular-nums">
+              {documents.length} {documents.length === 1 ? 'doc' : 'docs'} in sidebar
+            </span>
             <button
               type="button"
-              onClick={onResetSamples}
+              onClick={() => {
+                setConfirmClearAll(false);
+                onResetSamples();
+              }}
               className="inline-flex items-center gap-1 hover:text-[#141413] dark:hover:text-[#ECEFF4] transition-colors whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3 h-3" />

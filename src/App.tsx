@@ -192,6 +192,7 @@ export default function App() {
     onCreateDoc: ws.handleCreateDoc,
     onRenameDoc: ws.handleRenameDoc,
     onDeleteDoc: ws.handleDeleteDoc,
+    onClearAllDocs: ws.handleClearAllDocs,
     onImportFile: ws.handleImportFile,
     onOpenLocalFile: ws.handleOpenLocalFile,
     onJumpToHeading: handleJumpToHeading,
@@ -209,7 +210,7 @@ export default function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#FAFAF9] dark:bg-[#0E1116] text-[#141413] dark:text-[#ECEFF4]">
       <TopBar
-        filename={ws.activeDoc?.filename ?? 'untitled.md'}
+        filename={ws.activeDoc?.filename ?? ''}
         diskStatus={ws.activeDiskStatus}
         sidebarOpen={ws.isNarrow ? ws.mobileDrawerOpen : ws.prefs.sidebarOpen}
         onToggleSidebar={ws.handleToggleSidebar}
@@ -343,6 +344,7 @@ export default function App() {
                 <div className="flex-1 min-w-0 h-full overflow-hidden">
                   <MarkdownPreview
                     docId={ws.activeDoc?.id}
+                    hasDocument={Boolean(ws.activeDoc)}
                     ast={ws.ast}
                     readingWidth={ws.prefs.readingWidth}
                     readerFont={ws.prefs.readerFont}
@@ -352,6 +354,7 @@ export default function App() {
                     onToggleHeadingCollapse={handleToggleHeadingCollapse}
                     onToggleTask={ws.handleToggleTask}
                     onInsertStarter={() => ws.handleUpdateContent(STARTER_TEMPLATE)}
+                    onCreateDoc={ws.handleCreateDoc}
                     scrollRef={previewScrollRef}
                     onScroll={handlePreviewScroll}
                   />

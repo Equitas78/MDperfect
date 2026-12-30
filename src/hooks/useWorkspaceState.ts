@@ -85,12 +85,15 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const [documents, setDocuments] = useState<MarkdownDocument[]>(() =>
     loadStoredDocuments(SEED_DOCUMENTS),
   );
-  const [activeDocId, setActiveDocId] = useState<string>(() =>
-    loadStoredActiveDocId(SEED_DOCUMENTS[0].id),
-  );
+  const [activeDocId, setActiveDocId] = useState<string>(() => {
+    const initialDocs = loadStoredDocuments(SEED_DOCUMENTS);
+    if (initialDocs.length === 0) return '';
+    return loadStoredActiveDocId(initialDocs[0].id);
+  });
   const [tabState, setTabState] = useState<TabState>(() => {
     const initialDocs = loadStoredDocuments(SEED_DOCUMENTS);
-    const initialActive = loadStoredActiveDocId(initialDocs[0]?.id ?? SEED_DOCUMENTS[0].id);
+    if (initialDocs.length === 0) return { openTabIds: [], pinnedDocIds: [] };
+    const initialActive = loadStoredActiveDocId(initialDocs[0].id);
     const stored = loadStoredTabState();
     const fallbackOpen = stored.openTabIds.length > 0 ? stored.openTabIds : [initialActive];
     return normalizeTabState(
@@ -493,7 +496,22 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
   const handleUpdateContent = useCallback(
     (nextContent: string) => {
-      if (!activeDoc) return;
+      if (!activeDoc) {
+        if (!nextContent) return;
+        const id = createDocumentId('doc');
+        const newDoc: MarkdownDocument = {
+          id,
+          title: 'Untitled Document 1',
+          filename: 'untitled-1.md',
+          content: nextContent,
+          updatedAt: Date.now(),
+        };
+        documentsRef.current = [newDoc];
+        setDocuments([newDoc]);
+        setActiveDocId(id);
+        setTabState((prev) => openDocInTabs(prev, id));
+        return;
+      }
       const targetId = activeDoc.id;
       setDocuments((prev) =>
         prev.map((doc) =>
@@ -594,9 +612,7 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
   const handleDeleteDoc = useCallback(
     (id: string) => {
-      if (documents.length <= 1) return;
-      const remaining = documents.filter((doc) => doc.id !== id);
-      if (remaining.length === 0) return;
+      const remaining = documentsRef.current.filter((doc) => doc.id !== id);
       fileHandlesRef.current.delete(id);
       handleLastModifiedRef.current.delete(id);
       desktopPathsRef.current.delete(id);
@@ -611,12 +627,33 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       });
       documentsRef.current = remaining;
       setDocuments(remaining);
-      if (activeDocId === id) {
-        setActiveDocId(remaining[0].id);
+      if (activeDocIdRef.current === id) {
+        setActiveDocId(remaining[0]?.id ?? '');
       }
     },
-    [documents, activeDocId, dismissExternalDiff],
+    [dismissExternalDiff],
   );
+
+  const handleClearAllDocs = useCallback(() => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    fileHandlesRef.current.clear();
+    handleLastModifiedRef.current.clear();
+    desktopPathsRef.current.clear();
+    scannedPathByDocRef.current.clear();
+    pendingAutoSaveDocIdsRef.current.clear();
+    recentSelfWriteRef.current.clear();
+    setDiskStatusByDoc({});
+    setExternalDiffByDoc({});
+    documentsRef.current = [];
+    setDocuments([]);
+    setActiveDocId('');
+    const emptyTabs: TabState = { openTabIds: [], pinnedDocIds: [] };
+    tabStateRef.current = emptyTabs;
+    setTabState(emptyTabs);
+  }, []);
 
   const handleImportFile = useCallback(
     (filename: string, content: string, handle?: LocalFileHandle, sourcePath?: string) => {
@@ -990,6 +1027,7 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     handleCreateDoc,
     handleRenameDoc,
     handleDeleteDoc,
+    handleClearAllDocs,
     handleImportFile,
     handleOpenLocalFile,
     handleOpenScannedFile,

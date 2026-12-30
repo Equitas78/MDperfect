@@ -57,14 +57,14 @@ export function splitTableCells(line: string): string[] {
 
 export function parseTableDelimiterRow(line: string): TableAlignment[] | null {
   const trimmed = line.trim();
-  if (!trimmed.includes('-')) return null;
+  if (!trimmed.includes('-') || !trimmed.includes('|')) return null;
   if (!/^\|?[\s:|\-]+\|?$/.test(trimmed)) return null;
   const cells = splitTableCells(trimmed);
   if (cells.length === 0) return null;
 
   const alignments: TableAlignment[] = [];
   for (const cell of cells) {
-    if (!/^:?-{3,}:?$/.test(cell)) {
+    if (!/^:?-+:?$/.test(cell)) {
       return null;
     }
     const left = cell.startsWith(':');

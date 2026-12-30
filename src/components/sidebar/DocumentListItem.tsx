@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Check, HardDrive, Pencil, Trash2, X } from 'lucide-react';
+import { Check, HardDrive, Pencil, X } from 'lucide-react';
 import type { MarkdownDocument } from '../../engine/types';
 import { extractFrontmatter } from '../../engine/parser/frontmatterParser';
 import { countWords } from '../../utils/textUtils';
@@ -124,11 +124,11 @@ export const DocumentListItem: React.FC<DocumentListItemProps> = ({
               <button
                 type="button"
                 onClick={onToggleDeleteConfirm}
-                aria-label={`Delete ${doc.title}`}
-                title="Delete"
+                aria-label={`Remove ${doc.title} from sidebar`}
+                title="Remove from sidebar (keeps file on disk)"
                 className="p-1 rounded text-[#63635E] dark:text-[#94A3B8] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-[#EAEAE6] dark:hover:bg-[#232C3D]"
               >
-                <Trash2 className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
@@ -136,15 +136,22 @@ export const DocumentListItem: React.FC<DocumentListItemProps> = ({
       )}
 
       {isConfirmingDelete && (
-        <div className="px-2.5 pb-2 pt-1 flex items-center justify-between gap-2 text-[11px] border-t border-[#ECECE8] dark:border-[#232936]">
-          <span className="text-rose-700 dark:text-rose-300 font-medium">Delete document?</span>
-          <div className="flex items-center gap-1">
+        <div className="px-2.5 pb-2 pt-1.5 flex items-center justify-between gap-2 text-[11px] border-t border-[#ECECE8] dark:border-[#232936]">
+          <div className="min-w-0">
+            <div className="text-[#141413] dark:text-[#ECEFF4] font-medium">
+              Remove from sidebar?
+            </div>
+            <div className="text-[10px] text-[#787872] dark:text-[#7D8590]">
+              File on disk stays untouched.
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={onConfirmDelete}
               className="px-2 py-0.5 rounded bg-rose-600 text-white font-medium hover:bg-rose-700"
             >
-              Delete
+              Remove
             </button>
             <button
               type="button"

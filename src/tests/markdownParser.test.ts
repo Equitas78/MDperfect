@@ -87,6 +87,31 @@ test('parses GFM tables with alignments, escaped pipes, and inline code pipes', 
   }
 });
 
+test('parses GFM tables with short 1- and 2-hyphen delimiter cells (e.g. | -- |)', () => {
+  const md = [
+    '| ID | Question | Recommended default |',
+    '| -- | :-: | -: |',
+    '| D1 | Send email, phone, website? | Off, client can enable |',
+    '| D2 | Pay per alias? | Yes, strong aliases only |',
+  ].join('\n');
+
+  const ast = parseMarkdown(md);
+  assert.equal(ast.stats.tables, 1);
+  assert.equal(ast.blocks.length, 1);
+  const table = ast.blocks[0];
+  assert.equal(table.type, 'table');
+  if (table.type === 'table') {
+    assert.deepEqual(table.alignments, ['left', 'center', 'right']);
+    assert.equal(table.headers.length, 3);
+    assert.equal(table.rows.length, 2);
+    assert.equal(flattenInlineText(table.rows[0][0]), 'D1');
+  }
+
+  // Pipe-less thematic break beneath text containing '|' must not be misparsed as a table
+  const nonTable = parseMarkdown('Choose A | B\n---');
+  assert.equal(nonTable.stats.tables, 0);
+});
+
 test('parses task lists, nested sublists, and toggles tasks at exact lines', () => {
   const md = [
     '- [x] Build Rust AST schema',

@@ -136,6 +136,7 @@ export function sanitizeStoredDocuments(
   fallback: MarkdownDocument[],
 ): MarkdownDocument[] {
   if (!Array.isArray(raw)) return fallback;
+  if (raw.length === 0) return [];
   const seenIds = new Set<string>();
   const valid: MarkdownDocument[] = [];
 

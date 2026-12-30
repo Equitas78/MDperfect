@@ -72,12 +72,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           MD Perfect
         </span>
 
-        <span aria-hidden="true" className="text-[#C8C8C2] dark:text-[#334155] hidden md:inline">
-          /
-        </span>
-        <span className="hidden md:inline text-xs font-mono text-[#63635E] dark:text-[#94A3B8] truncate max-w-[180px] lg:max-w-[280px]">
-          {filename}
-        </span>
+        {filename && (
+          <>
+            <span aria-hidden="true" className="text-[#C8C8C2] dark:text-[#334155] hidden md:inline">
+              /
+            </span>
+            <span className="hidden md:inline text-xs font-mono text-[#63635E] dark:text-[#94A3B8] truncate max-w-[180px] lg:max-w-[280px]">
+              {filename}
+            </span>
+          </>
+        )}
       </div>
 
       {/* Zone 2: View Mode Switcher */}
