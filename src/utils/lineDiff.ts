@@ -240,3 +240,51 @@ export function computeLineDiff(
     hunks,
   };
 }
+
+/**
+ * Computes the set of 1-indexed line numbers in `after` that were added or modified
+ * (including the nearest surviving line when lines were purely deleted) so the preview
+ * pane can highlight changed blocks inline.
+ */
+export function computeChangedNewLines(before: string, after: string): Set<number> {
+  const diff = computeLineDiff(before, after, 1);
+  const lines = new Set<number>();
+  if (!diff.changed) return lines;
+
+  for (const hunk of diff.hunks) {
+    let sawAdded = false;
+    let lastContextNewLine: number | null = null;
+    for (const row of hunk.lines) {
+      if (row.kind === 'added' && row.newLine !== null) {
+        lines.add(row.newLine);
+        sawAdded = true;
+      } else if (row.kind === 'context' && row.newLine !== null) {
+        lastContextNewLine = row.newLine;
+      }
+    }
+    if (!sawAdded && lastContextNewLine !== null) {
+      lines.add(lastContextNewLine);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Checks whether a rendered Markdown block spanning `[blockStartLine, nextBlockStartLine)`
+ * contains any externally changed line numbers.
+ */
+export function isBlockLineRangeChanged(
+  blockStartLine: number,
+  nextBlockStartLine: number | undefined,
+  changedLines: ReadonlySet<number>,
+): boolean {
+  if (changedLines.size === 0) return false;
+  const upperBound = nextBlockStartLine ?? Number.MAX_SAFE_INTEGER;
+  for (const line of changedLines) {
+    if (line >= blockStartLine && line < upperBound) {
+      return true;
+    }
+  }
+  return false;
+}
+

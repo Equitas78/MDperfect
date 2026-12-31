@@ -1,5 +1,16 @@
 import React from 'react';
-import { BookOpen, Check, Columns2, Layers, Moon, PanelLeft, PenLine, Save, Sun } from 'lucide-react';
+import {
+  BookOpen,
+  Check,
+  Columns2,
+  Layers,
+  Moon,
+  PanelLeft,
+  PenLine,
+  Save,
+  Search,
+  Sun,
+} from 'lucide-react';
 import type { ThemeMode, ViewMode } from '../../engine/types';
 import type { DiskSyncStatus } from '../../utils/localFileBridge';
 import { ExportMenu } from './ExportMenu';
@@ -13,6 +24,7 @@ interface TopBarProps {
   onChangeViewMode: (mode: ViewMode) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  onOpenCommandPalette: () => void;
   onSaveToDisk: () => void;
   onExportMarkdown: () => void;
   onExportHtml: () => void;
@@ -28,6 +40,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onChangeViewMode,
   theme,
   onToggleTheme,
+  onOpenCommandPalette,
   onSaveToDisk,
   onExportMarkdown,
   onExportHtml,
@@ -143,8 +156,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         </button>
       </nav>
 
-      {/* Zone 3: Save to Disk + Theme Toggle + Export */}
+      {/* Zone 3: Quick Open + Save to Disk + Theme Toggle + Export */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenCommandPalette}
+          aria-label="Open command palette"
+          title="Quick open files & commands (Ctrl/Cmd + P)"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DCDCD7] dark:border-[#2A3346] bg-white dark:bg-[#171C26] text-[#474744] dark:text-[#CBD5E1] hover:bg-[#F4F4F2] dark:hover:bg-[#1E2532] transition-colors whitespace-nowrap shrink-0"
+        >
+          <Search className="w-3.5 h-3.5 text-[#787872] dark:text-[#94A3B8]" />
+          <span className="hidden xl:inline">Quick open</span>
+          <kbd className="hidden xl:inline px-1 py-0.25 text-[10px] font-mono rounded border border-[#E5E5E1] dark:border-[#2A3346] bg-[#F7F7F5] dark:bg-[#0E1116] text-[#787872] dark:text-[#94A3B8]">
+            Ctrl+P
+          </kbd>
+        </button>
+
         <button
           type="button"
           onClick={onSaveToDisk}

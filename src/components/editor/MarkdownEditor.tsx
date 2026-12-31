@@ -9,8 +9,16 @@ import {
 } from '../../engine/editor/textEditing';
 import { findMatchesInSource, replaceAllInSource } from '../../engine/editor/textSearch';
 import { useEscapeKey } from '../../hooks/useEscapeKey';
+import {
+  applySlashCommand,
+  detectSlashTrigger,
+  filterSlashCommands,
+  type SlashCommandItem,
+  type SlashTriggerMatch,
+} from '../../utils/slashCommands';
 import { EditorToolbar } from './EditorToolbar';
 import { FindReplaceBar } from './FindReplaceBar';
+import { SlashCommandMenu } from './SlashCommandMenu';
 import { SyntaxOverlay } from './SyntaxOverlay';
 
 const EDITOR_LINE_HEIGHT_PX = 24;
@@ -45,6 +53,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
+  const [slashTrigger, setSlashTrigger] = useState<SlashTriggerMatch | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashPosition, setSlashPosition] = useState<{ top: number; left: number }>({
+    top: 48,
+    left: 28,
+  });
+
+  const slashItems = useMemo(
+    () => (slashTrigger ? filterSlashCommands(slashTrigger.query) : []),
+    [slashTrigger],
+  );
+  const slashMenuOpen = Boolean(slashTrigger && slashItems.length > 0);
 
   const closeDropdownMenus = useCallback(() => {
     setColorMenuOpen(false);
@@ -78,6 +98,29 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     syncOverlayScroll();
   }, [wordWrap, content, syncOverlayScroll]);
 
+  const updateSlashState = useCallback(
+    (nextText: string, caretPos: number, el: HTMLTextAreaElement | null) => {
+      const detected = detectSlashTrigger(nextText, caretPos);
+      setSlashTrigger(detected);
+      setSlashIndex(0);
+      if (detected && el) {
+        const beforeCaret = nextText.slice(0, caretPos);
+        const lineCount = beforeCaret.split('\n').length;
+        const lastNewline = beforeCaret.lastIndexOf('\n');
+        const col = caretPos - (lastNewline + 1);
+        const rawTop = 24 + lineCount * EDITOR_LINE_HEIGHT_PX - el.scrollTop + 4;
+        const maxTop = Math.max(36, el.clientHeight - 256);
+        const clampedTop = Math.min(maxTop, Math.max(28, rawTop));
+        const clampedLeft = Math.min(
+          Math.max(24, el.clientWidth - 300),
+          Math.max(24, 24 + Math.min(col, 24) * 7.5),
+        );
+        setSlashPosition({ top: clampedTop, left: clampedLeft });
+      }
+    },
+    [],
+  );
+
   const applyEdit = (edit: TextEditResult) => {
     onChange(edit.content);
     requestAnimationFrame(() => {
@@ -88,6 +131,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     });
   };
 
+  const handleSelectSlashItem = (item: SlashCommandItem) => {
+    if (!slashTrigger) return;
+    const el = textareaRef.current;
+    const cursorPos = el ? el.selectionStart : slashTrigger.start + slashTrigger.query.length + 1;
+    const edit = applySlashCommand(content, slashTrigger.start, cursorPos, item);
+    setSlashTrigger(null);
+    setSlashIndex(0);
+    applyEdit(edit);
+  };
+
   const withSelection = (fn: (start: number, end: number) => TextEditResult) => {
     const el = textareaRef.current;
     const start = el ? el.selectionStart : content.length;
@@ -96,6 +149,32 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slashMenuOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((prev) => (prev + 1) % slashItems.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((prev) => (prev - 1 + slashItems.length) % slashItems.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const chosen = slashItems[slashIndex] ?? slashItems[0];
+        if (chosen) {
+          e.preventDefault();
+          handleSelectSlashItem(chosen);
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashTrigger(null);
+        return;
+      }
+    }
+
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     if (mod && key === 'b') {
@@ -121,6 +200,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const handleTextareaScroll = () => {
     syncOverlayScroll();
+    if (slashTrigger) {
+      setSlashTrigger(null);
+    }
     onScroll?.();
   };
 
@@ -255,16 +337,38 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             id="markdown-source-editor"
             ref={textareaRef}
             value={content}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => {
+              const nextValue = e.target.value;
+              onChange(nextValue);
+              updateSlashState(nextValue, e.target.selectionStart, e.target);
+            }}
+            onClick={(e) => {
+              const el = e.currentTarget;
+              updateSlashState(el.value, el.selectionStart, el);
+            }}
+            onBlur={() => {
+              setSlashTrigger(null);
+            }}
             onKeyDown={handleKeyDown}
             onScroll={handleTextareaScroll}
             wrap={wordWrap ? 'soft' : 'off'}
             spellCheck={false}
-            placeholder="Write Markdown here… Use ```mermaid fences for diagrams."
+            placeholder="Write Markdown here… Type / for blocks or use ```mermaid fences."
             className={`relative z-10 block h-full w-full resize-none px-6 py-6 font-mono text-[13.5px] leading-[24px] bg-transparent text-transparent caret-[#2563EB] dark:caret-[#60A5FA] selection:bg-[#2563EB]/25 dark:selection:bg-[#60A5FA]/30 placeholder:text-[#9B9B94] dark:placeholder:text-[#556075] focus:outline-none overflow-y-auto ${
               wordWrap ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'
             }`}
           />
+
+          {slashMenuOpen && slashTrigger && (
+            <SlashCommandMenu
+              items={slashItems}
+              activeIndex={slashIndex}
+              query={slashTrigger.query}
+              position={slashPosition}
+              onHover={setSlashIndex}
+              onSelect={handleSelectSlashItem}
+            />
+          )}
         </div>
 
         {isDragging && (

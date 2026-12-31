@@ -9,11 +9,14 @@ import type {
 import { dedupeStoredDocuments } from './documentSync';
 import { normalizeMarkdownFilename } from './textUtils';
 
+import type { RecentFileEntry } from './workspaceGroups';
+
 export const STORAGE_KEYS = {
   docs: 'mdperfect.documents.v2',
   activeId: 'mdperfect.activeDocId.v2',
   prefs: 'mdperfect.preferences.v2',
   tabs: 'mdperfect.tabs.v1',
+  recent: 'mdperfect.recent.v1',
 } as const;
 
 export const SPLIT_BOUNDS = {
@@ -208,6 +211,29 @@ export function loadStoredTabState(): { openTabIds: string[]; pinnedDocIds: stri
     };
   } catch {
     return { openTabIds: [], pinnedDocIds: [] };
+  }
+}
+
+export function loadStoredRecentFiles(): RecentFileEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.recent);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentFileEntry =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as RecentFileEntry).id === 'string' &&
+          typeof (item as RecentFileEntry).title === 'string' &&
+          typeof (item as RecentFileEntry).filename === 'string' &&
+          typeof (item as RecentFileEntry).repoLabel === 'string' &&
+          typeof (item as RecentFileEntry).lastOpenedAt === 'number',
+      )
+      .slice(0, 12);
+  } catch {
+    return [];
   }
 }
 

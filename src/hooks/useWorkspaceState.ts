@@ -17,6 +17,7 @@ import {
   desktopWriteLocalFile,
   isDesktopApp,
   subscribeDesktopFileDrop,
+  subscribeDesktopOpenFiles,
   type ScannedMarkdownEntry,
 } from '../utils/desktopBridge';
 import {
@@ -38,6 +39,7 @@ import {
   loadStoredActiveDocId,
   loadStoredDocuments,
   loadStoredPreferences,
+  loadStoredRecentFiles,
   loadStoredTabState,
   persistStorageItem,
   type WorkspacePreferences,
@@ -55,6 +57,11 @@ import {
   deriveTitleFromFilename,
   normalizeMarkdownFilename,
 } from '../utils/textUtils';
+import {
+  deriveRepoGroupName,
+  recordRecentFile,
+  type RecentFileEntry,
+} from '../utils/workspaceGroups';
 
 const EDITOR_LINE_HEIGHT_PX = 24;
 const JUMP_SCROLL_CONTEXT_LINES = 2;
@@ -121,12 +128,14 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   const [externalDiffByDoc, setExternalDiffByDoc] = useState<
     Record<string, ExternalDocumentSnapshot>
   >({});
+  const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(loadStoredRecentFiles);
   const [, setEngineVersion] = useState(0);
 
   const fileHandlesRef = useRef<Map<string, LocalFileHandle>>(new Map());
   const handleLastModifiedRef = useRef<Map<string, number>>(new Map());
   const desktopPathsRef = useRef<Map<string, string>>(new Map());
   const scannedPathByDocRef = useRef<Map<string, string>>(new Map());
+  const closedDocCacheRef = useRef<Map<string, MarkdownDocument>>(new Map());
   const pendingAutoSaveDocIdsRef = useRef<Set<string>>(new Set());
   const recentSelfWriteRef = useRef<Map<string, { content: string; at: number }>>(new Map());
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -213,6 +222,22 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
   useEffect(() => {
     persistStorageItem(STORAGE_KEYS.tabs, JSON.stringify(tabState));
   }, [tabState]);
+
+  useEffect(() => {
+    persistStorageItem(STORAGE_KEYS.recent, JSON.stringify(recentFiles));
+  }, [recentFiles]);
+
+  const recordDocAsRecent = useCallback((doc: MarkdownDocument) => {
+    const entry: RecentFileEntry = {
+      id: doc.id,
+      title: doc.title,
+      filename: doc.filename,
+      sourcePath: doc.sourcePath,
+      repoLabel: deriveRepoGroupName(doc.sourcePath),
+      lastOpenedAt: Date.now(),
+    };
+    setRecentFiles((prev) => recordRecentFile(prev, entry));
+  }, []);
 
   const activeDoc = useMemo(
     () => documents.find((doc) => doc.id === activeDocId) ?? documents[0],
@@ -550,9 +575,13 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     (id: string) => {
       setActiveDocId(id);
       setTabState((prev) => openDocInTabs(prev, id));
+      const found = documentsRef.current.find((d) => d.id === id);
+      if (found) {
+        recordDocAsRecent(found);
+      }
       void syncOpenDocumentsFromDisk(undefined, id);
     },
-    [syncOpenDocumentsFromDisk],
+    [recordDocAsRecent, syncOpenDocumentsFromDisk],
   );
 
   const handleCloseTab = useCallback((id: string) => {
@@ -612,6 +641,11 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
   const handleDeleteDoc = useCallback(
     (id: string) => {
+      const removed = documentsRef.current.find((doc) => doc.id === id);
+      if (removed) {
+        closedDocCacheRef.current.set(removed.id, removed);
+        recordDocAsRecent(removed);
+      }
       const remaining = documentsRef.current.filter((doc) => doc.id !== id);
       fileHandlesRef.current.delete(id);
       handleLastModifiedRef.current.delete(id);
@@ -631,13 +665,83 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
         setActiveDocId(remaining[0]?.id ?? '');
       }
     },
-    [dismissExternalDiff],
+    [dismissExternalDiff, recordDocAsRecent],
+  );
+
+  const handleClearDocGroup = useCallback(
+    (docIds: string[]) => {
+      if (docIds.length === 0) return;
+      const removeSet = new Set(docIds);
+      const removedDocs = documentsRef.current.filter((doc) => removeSet.has(doc.id));
+      for (const removed of removedDocs) {
+        closedDocCacheRef.current.set(removed.id, removed);
+        fileHandlesRef.current.delete(removed.id);
+        handleLastModifiedRef.current.delete(removed.id);
+        desktopPathsRef.current.delete(removed.id);
+        scannedPathByDocRef.current.delete(removed.id);
+        pendingAutoSaveDocIdsRef.current.delete(removed.id);
+        recentSelfWriteRef.current.delete(removed.id);
+      }
+      if (removedDocs.length > 0) {
+        setRecentFiles((prev) => {
+          let next = prev;
+          for (const removed of removedDocs) {
+            next = recordRecentFile(next, {
+              id: removed.id,
+              title: removed.title,
+              filename: removed.filename,
+              sourcePath: removed.sourcePath,
+              repoLabel: deriveRepoGroupName(removed.sourcePath),
+              lastOpenedAt: Date.now(),
+            });
+          }
+          return next;
+        });
+      }
+      setDiskStatusByDoc((prev) => {
+        const next = { ...prev };
+        for (const id of docIds) delete next[id];
+        return next;
+      });
+      setExternalDiffByDoc((prev) => {
+        const next = { ...prev };
+        for (const id of docIds) delete next[id];
+        return next;
+      });
+      const remaining = documentsRef.current.filter((doc) => !removeSet.has(doc.id));
+      documentsRef.current = remaining;
+      setDocuments(remaining);
+      if (removeSet.has(activeDocIdRef.current)) {
+        setActiveDocId(remaining[0]?.id ?? '');
+      }
+    },
+    [],
   );
 
   const handleClearAllDocs = useCallback(() => {
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
+    }
+    const snapshot = documentsRef.current;
+    for (const doc of snapshot) {
+      closedDocCacheRef.current.set(doc.id, doc);
+    }
+    if (snapshot.length > 0) {
+      setRecentFiles((prev) => {
+        let next = prev;
+        for (const doc of snapshot) {
+          next = recordRecentFile(next, {
+            id: doc.id,
+            title: doc.title,
+            filename: doc.filename,
+            sourcePath: doc.sourcePath,
+            repoLabel: deriveRepoGroupName(doc.sourcePath),
+            lastOpenedAt: Date.now(),
+          });
+        }
+        return next;
+      });
     }
     fileHandlesRef.current.clear();
     handleLastModifiedRef.current.clear();
@@ -694,20 +798,91 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       setDocuments(result.docs);
       setActiveDocId(targetId);
       setTabState((prev) => openDocInTabs(prev, targetId));
+      const upsertedDoc = result.docs.find((d) => d.id === targetId);
+      if (upsertedDoc) {
+        recordDocAsRecent(upsertedDoc);
+      }
     },
-    [recordExternalSnapshot],
+    [recordDocAsRecent, recordExternalSnapshot],
   );
 
-  // Sync on startup, open CLI "Open With" launch files, subscribe to native drag-drop,
-  // sync on window focus / visibility return, and gently poll active disk-linked docs.
+  const handleReopenRecent = useCallback(
+    async (
+      entry: RecentFileEntry,
+      readScannedByPath?: (path: string) => Promise<string | null>,
+    ): Promise<boolean> => {
+      const existing = documentsRef.current.find(
+        (d) =>
+          d.id === entry.id ||
+          (entry.sourcePath &&
+            d.sourcePath &&
+            normalizePathKey(d.sourcePath) === normalizePathKey(entry.sourcePath)),
+      );
+      if (existing) {
+        handleSelectDoc(existing.id);
+        return true;
+      }
+
+      if (isDesktopApp() && isNativeDiskSourcePath(entry.sourcePath)) {
+        try {
+          const opened = await desktopOpenLocalFileByPath(entry.sourcePath);
+          handleImportFile(opened.filename, opened.content, undefined, opened.path);
+          return true;
+        } catch {
+          // Fall through to cached or scanned fallback
+        }
+      }
+
+      if (entry.sourcePath && readScannedByPath) {
+        const scannedContent = await readScannedByPath(entry.sourcePath);
+        if (scannedContent !== null) {
+          handleImportFile(entry.filename, scannedContent, undefined, entry.sourcePath);
+          return true;
+        }
+      }
+
+      const cached =
+        closedDocCacheRef.current.get(entry.id) ??
+        Array.from(closedDocCacheRef.current.values()).find(
+          (doc) =>
+            entry.sourcePath &&
+            doc.sourcePath &&
+            normalizePathKey(doc.sourcePath) === normalizePathKey(entry.sourcePath),
+        );
+      if (cached) {
+        const nextDocs = [cached, ...documentsRef.current];
+        documentsRef.current = nextDocs;
+        setDocuments(nextDocs);
+        setActiveDocId(cached.id);
+        setTabState((prev) => openDocInTabs(prev, cached.id));
+        recordDocAsRecent(cached);
+        return true;
+      }
+
+      return false;
+    },
+    [handleImportFile, handleSelectDoc, recordDocAsRecent],
+  );
+
+  // Sync on startup, open CLI "Open With" launch files, subscribe to single-instance
+  // open-files & native drag-drop, sync on window focus / visibility return, and gently poll.
   useEffect(() => {
     let unlistenDrop: (() => void) | null = null;
+    let unlistenOpenFiles: (() => void) | null = null;
 
     if (isDesktopApp()) {
       void desktopTakePendingLaunchFiles().then((launchFiles) => {
         for (const f of launchFiles) {
           handleImportFile(f.filename, f.content, undefined, f.path);
         }
+      });
+
+      void subscribeDesktopOpenFiles((files) => {
+        for (const f of files) {
+          handleImportFile(f.filename, f.content, undefined, f.path);
+        }
+      }).then((fn) => {
+        unlistenOpenFiles = fn;
       });
 
       void subscribeDesktopFileDrop((paths) => {
@@ -759,6 +934,7 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
 
     return () => {
       unlistenDrop?.();
+      unlistenOpenFiles?.();
       window.removeEventListener('focus', handleWindowFocus);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.clearInterval(pollId);
@@ -822,8 +998,12 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
       setDocuments(result.docs);
       setActiveDocId(targetId);
       setTabState((prev) => openDocInTabs(prev, targetId));
+      const openedDoc = result.docs.find((d) => d.id === targetId);
+      if (openedDoc) {
+        recordDocAsRecent(openedDoc);
+      }
     },
-    [recordExternalSnapshot],
+    [recordDocAsRecent, recordExternalSnapshot],
   );
 
   const handleSaveToDisk = useCallback(async () => {
@@ -1027,7 +1207,10 @@ export function useWorkspaceState({ editorRef, previewRef }: UseWorkspaceStateOp
     handleCreateDoc,
     handleRenameDoc,
     handleDeleteDoc,
+    handleClearDocGroup,
     handleClearAllDocs,
+    recentFiles,
+    handleReopenRecent,
     handleImportFile,
     handleOpenLocalFile,
     handleOpenScannedFile,

@@ -182,3 +182,28 @@ export async function subscribeDesktopFileDrop(
     return null;
   }
 }
+
+export async function subscribeDesktopOpenFiles(
+  onOpenFiles: (files: PickedDesktopMarkdownFile[]) => void,
+): Promise<(() => void) | null> {
+  if (!isDesktopApp() || !window.__TAURI__?.event?.listen) return null;
+  try {
+    return await window.__TAURI__.event.listen<unknown>('md-perfect://open-files', (event) => {
+      const payload = event.payload;
+      if (!Array.isArray(payload)) return;
+      const files = payload.filter(
+        (item): item is PickedDesktopMarkdownFile =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as PickedDesktopMarkdownFile).path === 'string' &&
+          typeof (item as PickedDesktopMarkdownFile).filename === 'string' &&
+          typeof (item as PickedDesktopMarkdownFile).content === 'string',
+      );
+      if (files.length > 0) {
+        onOpenFiles(files);
+      }
+    });
+  } catch {
+    return null;
+  }
+}

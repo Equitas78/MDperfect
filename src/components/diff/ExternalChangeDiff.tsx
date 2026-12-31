@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo } from 'react';
-import { GitCompareArrows, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, GitCompareArrows, RotateCcw, X } from 'lucide-react';
 import { computeLineDiff } from '../../utils/lineDiff';
 
 export interface ExternalDocumentSnapshot {
@@ -10,12 +10,20 @@ export interface ExternalDocumentSnapshot {
 
 interface ExternalUpdateBannerProps {
   snapshot: ExternalDocumentSnapshot;
+  changedBlockCount?: number;
+  activeChangedIndex?: number;
+  onPrevChange?: () => void;
+  onNextChange?: () => void;
   onViewDiff: () => void;
   onDismiss: () => void;
 }
 
 export const ExternalUpdateBanner: React.FC<ExternalUpdateBannerProps> = ({
   snapshot,
+  changedBlockCount = 0,
+  activeChangedIndex = 0,
+  onPrevChange,
+  onNextChange,
   onViewDiff,
   onDismiss,
 }) => {
@@ -30,11 +38,11 @@ export const ExternalUpdateBanner: React.FC<ExternalUpdateBannerProps> = ({
     <div
       role="status"
       data-testid="external-update-banner"
-      className="no-print h-[36px] shrink-0 flex items-center justify-between gap-3 px-4 border-b border-blue-200/90 dark:border-blue-500/25 bg-blue-50/75 dark:bg-blue-950/35 text-xs"
+      className="no-print h-[36px] shrink-0 flex items-center justify-between gap-3 px-4 border-b border-emerald-200/90 dark:border-emerald-500/25 bg-emerald-50/75 dark:bg-emerald-950/30 text-xs"
     >
       <div className="flex items-center gap-2.5 min-w-0">
-        <GitCompareArrows className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
-        <span className="font-medium text-[#1E3A8A] dark:text-[#BFDBFE] truncate">
+        <GitCompareArrows className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+        <span className="font-medium text-emerald-950 dark:text-emerald-200 truncate">
           Updated on disk
         </span>
         <span className="font-mono text-[11px] tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
@@ -43,9 +51,42 @@ export const ExternalUpdateBanner: React.FC<ExternalUpdateBannerProps> = ({
         <span className="font-mono text-[11px] tabular-nums text-rose-700 dark:text-rose-400 shrink-0">
           -{summary.removedCount}
         </span>
+        {changedBlockCount > 0 && (
+          <span className="hidden sm:inline text-[11px] text-emerald-900/75 dark:text-emerald-300/80 truncate">
+            · {changedBlockCount} {changedBlockCount === 1 ? 'section' : 'sections'} marked inline
+          </span>
+        )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
+        {changedBlockCount > 0 && onPrevChange && onNextChange && (
+          <div className="inline-flex items-center gap-0.5 mr-1 rounded-md border border-emerald-300/70 dark:border-emerald-500/30 bg-white/80 dark:bg-[#0E1614]/80 px-1 py-0.5">
+            <span
+              data-testid="external-change-counter"
+              className="px-1.5 font-mono text-[10.5px] tabular-nums text-emerald-900 dark:text-emerald-300"
+            >
+              {activeChangedIndex + 1}/{changedBlockCount}
+            </span>
+            <button
+              type="button"
+              onClick={onPrevChange}
+              aria-label="Previous changed block"
+              title="Previous changed block"
+              className="p-0.5 rounded text-emerald-900 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onNextChange}
+              aria-label="Next changed block"
+              title="Next changed block"
+              className="p-0.5 rounded text-emerald-900 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition-colors"
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={onViewDiff}
@@ -57,8 +98,8 @@ export const ExternalUpdateBanner: React.FC<ExternalUpdateBannerProps> = ({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss external update notice"
-          title="Dismiss"
-          className="p-1 rounded-md text-[#1E3A8A]/70 dark:text-[#93C5FD]/80 hover:bg-blue-200/50 dark:hover:bg-blue-900/40 transition-colors"
+          title="Clear inline change markers"
+          className="p-1 rounded-md text-emerald-900/70 dark:text-emerald-300/80 hover:bg-emerald-200/50 dark:hover:bg-emerald-900/40 transition-colors"
         >
           <X className="w-3.5 h-3.5" />
         </button>

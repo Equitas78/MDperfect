@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use watcher::FolderWatcherManager;
 
@@ -296,7 +296,36 @@ fn write_local_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+
+        let state = app.state::<DesktopState>();
+        let mut opened: Vec<PickedMarkdownFile> = Vec::new();
+        for arg in argv.into_iter().skip(1) {
+            if arg.starts_with('-') {
+                continue;
+            }
+            let candidate = PathBuf::from(&arg);
+            if !is_supported_launch_file(&candidate) {
+                continue;
+            }
+            if let Ok(file) = register_and_read_file(candidate, &state) {
+                opened.push(file);
+            }
+        }
+
+        if !opened.is_empty() {
+            let _ = app.emit("md-perfect://open-files", opened);
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data = app

@@ -5,6 +5,10 @@ import { STARTER_TEMPLATE } from './data/seedDocuments';
 import { TopBar } from './components/layout/TopBar';
 import { DocumentTabsBar } from './components/layout/DocumentTabsBar';
 import { ExternalDiffModal, ExternalUpdateBanner } from './components/diff/ExternalChangeDiff';
+import {
+  CommandPaletteModal,
+  type PaletteCommand,
+} from './components/search/CommandPaletteModal';
 import { GlobalSearchModal } from './components/search/GlobalSearchModal';
 import { WorkspaceSidebar } from './components/sidebar/WorkspaceSidebar';
 import { MarkdownEditor } from './components/editor/MarkdownEditor';
@@ -19,8 +23,10 @@ import { useWorkspaceState } from './hooks/useWorkspaceState';
 import { desktopReadLocalFile } from './utils/desktopBridge';
 import type { ContentSearchMatch } from './utils/folderSearch';
 import type { LoadedHarnessSource } from './utils/harnessBrowserBridge';
-import { getCollapsibleSectionHeadingIds } from './utils/sectionCollapse';
+import { computeChangedNewLines, isBlockLineRangeChanged } from './utils/lineDiff';
+import { computeVisibleBlocks, getCollapsibleSectionHeadingIds } from './utils/sectionCollapse';
 import { SPLIT_BOUNDS } from './utils/storageBarricade';
+import type { RecentFileEntry } from './utils/workspaceGroups';
 
 export default function App() {
   const editorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -30,7 +36,13 @@ export default function App() {
   const [externalHarnessSource, setExternalHarnessSource] =
     useState<LoadedHarnessSource | null>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<'all' | 'commands'>('all');
+  const [previewFindOpen, setPreviewFindOpen] = useState(false);
+  const [previewFindQuery, setPreviewFindQuery] = useState('');
   const [diffModalOpen, setDiffModalOpen] = useState(false);
+  const [activeChangedIdx, setActiveChangedIdx] = useState(0);
+  const [activeChangedTrigger, setActiveChangedTrigger] = useState(0);
   const [collapsedHeadings, setCollapsedHeadings] = useState<Set<string>>(() => new Set());
 
   const ws = useWorkspaceState({
@@ -47,23 +59,53 @@ export default function App() {
     },
   });
 
-  // Reset collapsed heading state and diff modal when switching active document
+  // Reset per-document review state when switching active document
   useEffect(() => {
     setCollapsedHeadings(new Set());
     setDiffModalOpen(false);
+    setActiveChangedIdx(0);
+    setActiveChangedTrigger(0);
   }, [ws.activeDoc?.id]);
 
-  // Global Ctrl+Shift+F / Cmd+Shift+F shortcut for full-text search across folders & docs
+  // Global keyboard shortcuts: Ctrl+P / Ctrl+Shift+P (Command Palette),
+  // Ctrl+Shift+F (Global Search), and Ctrl+F outside editor textarea (Preview Find).
   useEffect(() => {
     const handleGlobalShortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 'p') {
+        e.preventDefault();
+        setPaletteMode(e.shiftKey ? 'commands' : 'all');
+        setPaletteOpen((open) => (e.shiftKey ? true : !open));
+        return;
+      }
+
+      if (e.shiftKey && key === 'f') {
         e.preventDefault();
         setGlobalSearchOpen((open) => !open);
+        return;
+      }
+
+      if (!e.shiftKey && key === 'f') {
+        const activeEl = document.activeElement;
+        const isInTextInput =
+          activeEl === editorTextareaRef.current ||
+          activeEl?.tagName === 'TEXTAREA' ||
+          activeEl?.tagName === 'INPUT';
+        if (
+          !isInTextInput &&
+          (ws.effectiveViewMode === 'read' || ws.effectiveViewMode === 'split')
+        ) {
+          e.preventDefault();
+          setPreviewFindOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', handleGlobalShortcut);
     return () => window.removeEventListener('keydown', handleGlobalShortcut);
-  }, []);
+  }, [ws.effectiveViewMode]);
 
   const collapsibleHeadingIds = useMemo(
     () => getCollapsibleSectionHeadingIds(ws.ast.blocks),
@@ -73,6 +115,39 @@ export default function App() {
   const allSectionsCollapsed =
     collapsibleHeadingIds.length > 0 &&
     collapsibleHeadingIds.every((id) => collapsedHeadings.has(id));
+
+  const changedLines = useMemo<Set<number>>(() => {
+    if (!ws.activeExternalDiff) return new Set();
+    return computeChangedNewLines(ws.activeExternalDiff.before, ws.activeExternalDiff.after);
+  }, [ws.activeExternalDiff]);
+
+  const changedBlockCount = useMemo(() => {
+    if (changedLines.size === 0) return 0;
+    const visible = computeVisibleBlocks(ws.ast.blocks, collapsedHeadings);
+    let count = 0;
+    for (const item of visible) {
+      const nextLine = ws.ast.blocks[item.index + 1]?.line;
+      if (isBlockLineRangeChanged(item.block.line, nextLine, changedLines)) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [changedLines, ws.ast.blocks, collapsedHeadings]);
+
+  useEffect(() => {
+    setActiveChangedIdx(0);
+    setActiveChangedTrigger(0);
+  }, [ws.activeExternalDiff?.updatedAt]);
+
+  const handleStepInlineChange = useCallback(
+    (delta: number) => {
+      if (changedBlockCount === 0) return;
+      setCollapsedHeadings((prev) => (prev.size > 0 ? new Set() : prev));
+      setActiveChangedIdx((prev) => ((prev + delta) % changedBlockCount + changedBlockCount) % changedBlockCount);
+      setActiveChangedTrigger((n) => n + 1);
+    },
+    [changedBlockCount],
+  );
 
   const handleToggleHeadingCollapse = useCallback((headingId: string) => {
     setCollapsedHeadings((prev) => {
@@ -98,6 +173,42 @@ export default function App() {
       window.requestAnimationFrame(() => ws.handleJumpToHeading(item));
     },
     [ws],
+  );
+
+  const readScannedByPath = useCallback(
+    async (path: string): Promise<string | null> => {
+      const matched = scanner.entries.find((e) => e.path === path);
+      if (!matched) return null;
+      return scanner.readEntryContent(matched);
+    },
+    [scanner],
+  );
+
+  const handleReopenRecent = useCallback(
+    (entry: RecentFileEntry) => {
+      void ws.handleReopenRecent(entry, readScannedByPath).then((reopened) => {
+        if (reopened && ws.effectiveViewMode === 'harness') {
+          ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+        }
+      });
+    },
+    [readScannedByPath, ws],
+  );
+
+  const handleOpenScannedEntry = useCallback(
+    async (entry: (typeof scanner.entries)[number]) => {
+      const text = await scanner.readEntryContent(entry);
+      if (text === null) return;
+      ws.handleOpenScannedFile(
+        entry,
+        text,
+        scanner.desktopMode && !entry.path.startsWith('browser://'),
+      );
+      if (ws.effectiveViewMode === 'harness') {
+        ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+      }
+    },
+    [scanner, ws],
   );
 
   const handleSelectSearchMatch = useCallback(
@@ -137,6 +248,129 @@ export default function App() {
     [scanner, ws],
   );
 
+  const paletteCommands = useMemo<PaletteCommand[]>(
+    () => [
+      {
+        id: 'new-doc',
+        label: 'New Markdown document',
+        category: 'File',
+        keywords: ['create', 'blank', 'note'],
+        run: () => ws.handleCreateDoc(),
+      },
+      {
+        id: 'open-file',
+        label: 'Open Markdown file from disk',
+        category: 'File',
+        keywords: ['load', 'browse', 'local'],
+        run: () => void ws.handleOpenLocalFile(),
+      },
+      {
+        id: 'save-disk',
+        label: 'Save active document to disk',
+        category: 'File',
+        shortcut: 'Ctrl+S',
+        keywords: ['write', 'persist'],
+        run: () => void ws.handleSaveToDisk(),
+      },
+      {
+        id: 'preview-find',
+        label: 'Find in document preview',
+        category: 'Search',
+        shortcut: 'Ctrl+F',
+        keywords: ['search', 'highlight', 'match'],
+        run: () => {
+          if (ws.effectiveViewMode === 'write' || ws.effectiveViewMode === 'harness') {
+            ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+          }
+          setPreviewFindOpen(true);
+        },
+      },
+      {
+        id: 'global-search',
+        label: 'Search across all folders and open docs',
+        category: 'Search',
+        shortcut: 'Ctrl+Shift+F',
+        keywords: ['grep', 'find', 'workspace'],
+        run: () => setGlobalSearchOpen(true),
+      },
+      {
+        id: 'mode-read',
+        label: 'Switch to Read mode',
+        category: 'View',
+        keywords: ['preview', 'reader'],
+        run: () => ws.updatePref('viewMode', 'read'),
+      },
+      {
+        id: 'mode-split',
+        label: 'Switch to Split mode',
+        category: 'View',
+        keywords: ['editor', 'preview'],
+        run: () => ws.updatePref('viewMode', 'split'),
+      },
+      {
+        id: 'mode-write',
+        label: 'Switch to Write mode',
+        category: 'View',
+        keywords: ['editor', 'source'],
+        run: () => ws.updatePref('viewMode', 'write'),
+      },
+      {
+        id: 'mode-harness',
+        label: 'Open Agent Harness cockpit',
+        category: 'View',
+        keywords: ['skills', 'rules', 'cursor'],
+        run: () => ws.updatePref('viewMode', 'harness'),
+      },
+      {
+        id: 'toggle-theme',
+        label: ws.prefs.theme === 'dark' ? 'Switch to Light theme' : 'Switch to Dark theme',
+        category: 'Appearance',
+        keywords: ['dark', 'light', 'color'],
+        run: () => ws.updatePref('theme', ws.prefs.theme === 'dark' ? 'light' : 'dark'),
+      },
+      {
+        id: 'toggle-width',
+        label: `Cycle reading width (currently ${ws.prefs.readingWidth})`,
+        category: 'Reading',
+        keywords: ['wide', 'full', 'standard', 'measure'],
+        run: () => {
+          const order = ['standard', 'wide', 'full'] as const;
+          const next = order[(order.indexOf(ws.prefs.readingWidth) + 1) % order.length];
+          ws.updatePref('readingWidth', next);
+        },
+      },
+      {
+        id: 'toggle-sections',
+        label: allSectionsCollapsed ? 'Expand all sections' : 'Collapse all sections',
+        category: 'Reading',
+        keywords: ['fold', 'headings', 'outline'],
+        run: handleToggleAllSections,
+      },
+      {
+        id: 'toggle-sidebar',
+        label: ws.prefs.sidebarOpen ? 'Hide workspace sidebar' : 'Show workspace sidebar',
+        category: 'View',
+        keywords: ['panel', 'docs'],
+        run: () => ws.handleToggleSidebar(),
+      },
+      {
+        id: 'export-html',
+        label: 'Export document as standalone HTML',
+        category: 'Export',
+        keywords: ['download', 'web'],
+        run: () => ws.handleExportHtml(),
+      },
+      {
+        id: 'clear-unpinned',
+        label: 'Close unpinned tabs',
+        category: 'Tabs',
+        keywords: ['cleanup', 'tabs'],
+        run: () => ws.handleCloseUnpinnedTabs(),
+      },
+    ],
+    [allSectionsCollapsed, handleToggleAllSections, ws],
+  );
+
   const { handleEditorScroll, handlePreviewScroll } = useScrollSync({
     enabled: ws.prefs.syncScroll && ws.effectiveViewMode === 'split',
     editorRef: editorTextareaRef,
@@ -154,6 +388,7 @@ export default function App() {
     activeDocId: ws.activeDoc?.id ?? '',
     activeScannedPath: ws.activeScannedPath,
     linkedDocIds: ws.linkedDocIds,
+    recentFiles: ws.recentFiles,
     outline: ws.ast.outline,
     desktopMode: scanner.desktopMode,
     scannedFolders: scanner.folders,
@@ -165,18 +400,7 @@ export default function App() {
     onAddBrowserFolderFiles: scanner.addBrowserFolderFiles,
     onRescanDesktopFolders: scanner.rescanDesktop,
     onRemoveScannedFolder: scanner.removeFolder,
-    onOpenScannedEntry: async (entry: (typeof scanner.entries)[number]) => {
-      const text = await scanner.readEntryContent(entry);
-      if (text === null) return;
-      ws.handleOpenScannedFile(
-        entry,
-        text,
-        scanner.desktopMode && !entry.path.startsWith('browser://'),
-      );
-      if (ws.effectiveViewMode === 'harness') {
-        ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
-      }
-    },
+    onOpenScannedEntry: handleOpenScannedEntry,
     onOpenFolderInHarness: async (folder: (typeof scanner.folders)[number]) => {
       const fileMap = await scanner.loadFolderFileMapForHarness(folder);
       if (!fileMap || Object.keys(fileMap).length === 0) return;
@@ -192,7 +416,9 @@ export default function App() {
     onCreateDoc: ws.handleCreateDoc,
     onRenameDoc: ws.handleRenameDoc,
     onDeleteDoc: ws.handleDeleteDoc,
+    onClearDocGroup: ws.handleClearDocGroup,
     onClearAllDocs: ws.handleClearAllDocs,
+    onReopenRecent: handleReopenRecent,
     onImportFile: ws.handleImportFile,
     onOpenLocalFile: ws.handleOpenLocalFile,
     onJumpToHeading: handleJumpToHeading,
@@ -220,6 +446,10 @@ export default function App() {
         onToggleTheme={() =>
           ws.updatePref('theme', ws.prefs.theme === 'dark' ? 'light' : 'dark')
         }
+        onOpenCommandPalette={() => {
+          setPaletteMode('all');
+          setPaletteOpen(true);
+        }}
         onSaveToDisk={() => void ws.handleSaveToDisk()}
         onExportMarkdown={ws.handleExportMarkdown}
         onExportHtml={ws.handleExportHtml}
@@ -244,6 +474,10 @@ export default function App() {
       {ws.effectiveViewMode !== 'harness' && ws.activeDoc && ws.activeExternalDiff && (
         <ExternalUpdateBanner
           snapshot={ws.activeExternalDiff}
+          changedBlockCount={changedBlockCount}
+          activeChangedIndex={activeChangedIdx}
+          onPrevChange={() => handleStepInlineChange(-1)}
+          onNextChange={() => handleStepInlineChange(1)}
           onViewDiff={() => setDiffModalOpen(true)}
           onDismiss={() => ws.dismissExternalDiff(ws.activeDoc!.id)}
         />
@@ -338,6 +572,8 @@ export default function App() {
                 hasCollapsibleSections={collapsibleHeadingIds.length > 0}
                 allSectionsCollapsed={allSectionsCollapsed}
                 onToggleAllSections={handleToggleAllSections}
+                findOpen={previewFindOpen}
+                onToggleFind={() => setPreviewFindOpen((open) => !open)}
                 stats={ws.ast.stats}
               />
               <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -352,6 +588,13 @@ export default function App() {
                     mermaidPalette={ws.prefs.mermaidPalette}
                     collapsedHeadings={collapsedHeadings}
                     onToggleHeadingCollapse={handleToggleHeadingCollapse}
+                    findOpen={previewFindOpen}
+                    findQuery={previewFindQuery}
+                    onChangeFindQuery={setPreviewFindQuery}
+                    onCloseFind={() => setPreviewFindOpen(false)}
+                    changedLines={changedLines}
+                    activeChangedIndex={activeChangedIdx}
+                    activeChangedTrigger={activeChangedTrigger}
                     onToggleTask={ws.handleToggleTask}
                     onInsertStarter={() => ws.handleUpdateContent(STARTER_TEMPLATE)}
                     onCreateDoc={ws.handleCreateDoc}
@@ -395,6 +638,26 @@ export default function App() {
           onClose={() => setDiffModalOpen(false)}
         />
       )}
+
+      <CommandPaletteModal
+        open={paletteOpen}
+        initialMode={paletteMode}
+        onClose={() => setPaletteOpen(false)}
+        documents={ws.documents}
+        activeDocId={ws.activeDoc?.id ?? ''}
+        recentFiles={ws.recentFiles}
+        scannedEntries={scanner.entries}
+        scannedFolders={scanner.folders}
+        commands={paletteCommands}
+        onSelectDoc={(docId) => {
+          ws.setActiveDocId(docId);
+          if (ws.effectiveViewMode === 'harness') {
+            ws.updatePref('viewMode', ws.isNarrow ? 'read' : 'split');
+          }
+        }}
+        onSelectRecent={handleReopenRecent}
+        onSelectScannedEntry={(entry) => void handleOpenScannedEntry(entry)}
+      />
 
       <GlobalSearchModal
         open={globalSearchOpen}

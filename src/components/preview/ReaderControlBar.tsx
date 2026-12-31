@@ -1,5 +1,13 @@
 import React from 'react';
-import { ChevronsDownUp, ChevronsUpDown, Link2, ListTree, Palette, Unlink2 } from 'lucide-react';
+import {
+  ChevronsDownUp,
+  ChevronsUpDown,
+  Link2,
+  ListTree,
+  Palette,
+  Search,
+  Unlink2,
+} from 'lucide-react';
 import type { DocumentStats, MermaidPalette, ReaderFont, ReadingWidth } from '../../engine/types';
 
 interface ReaderControlBarProps {
@@ -18,6 +26,8 @@ interface ReaderControlBarProps {
   hasCollapsibleSections?: boolean;
   allSectionsCollapsed?: boolean;
   onToggleAllSections?: () => void;
+  findOpen?: boolean;
+  onToggleFind?: () => void;
   stats: DocumentStats;
 }
 
@@ -50,12 +60,16 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
   hasCollapsibleSections,
   allSectionsCollapsed,
   onToggleAllSections,
+  findOpen = false,
+  onToggleFind,
   stats,
 }) => {
+  const actionLabelClass = showSyncToggle ? 'hidden 2xl:inline' : 'hidden xl:inline';
+
   return (
-    <div className="no-print h-[44px] shrink-0 flex items-center justify-between gap-2.5 px-3.5 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#12161F] text-xs overflow-x-auto">
-      {/* Left: Wide-Screen Measure, Font, Palette, Sync & TOC Controls */}
-      <div className="flex items-center gap-2 shrink-0">
+    <div className="no-print h-[44px] shrink-0 flex items-center justify-between gap-2 px-3 border-b border-[#E5E5E1] dark:border-[#232936] bg-[#F7F7F5] dark:bg-[#12161F] text-xs overflow-x-auto">
+      {/* Left: Wide-Screen Measure, Font, Palette, Sync, Find, Fold & TOC Controls */}
+      <div className="flex items-center gap-1.5 shrink-0">
         <div
           role="group"
           aria-label="Reading width"
@@ -67,7 +81,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
               type="button"
               onClick={() => onChangeReadingWidth(opt.id)}
               aria-pressed={readingWidth === opt.id}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                 readingWidth === opt.id
                   ? 'bg-white dark:bg-[#1E2635] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
                   : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
@@ -87,7 +101,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             type="button"
             onClick={() => onChangeReaderFont('sans')}
             aria-pressed={readerFont === 'sans'}
-            className={`px-2.5 py-1 text-[11px] font-sans font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2 py-1 text-[11px] font-sans font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               readerFont === 'sans'
                 ? 'bg-white dark:bg-[#1E2635] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
@@ -99,7 +113,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             type="button"
             onClick={() => onChangeReaderFont('serif')}
             aria-pressed={readerFont === 'serif'}
-            className={`px-2.5 py-1 text-[11px] font-serif font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2 py-1 text-[11px] font-serif font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               readerFont === 'serif'
                 ? 'bg-white dark:bg-[#1E2635] text-[#141413] dark:text-[#F8FAFC] shadow-xs'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:text-[#141413] dark:hover:text-[#ECEFF4]'
@@ -110,7 +124,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
         </div>
 
         {/* Diagram Color Palette */}
-        <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#EAEAE6] dark:bg-[#0E1116] text-[#474744] dark:text-[#CBD5E1] shrink-0">
+        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#EAEAE6] dark:bg-[#0E1116] text-[#474744] dark:text-[#CBD5E1] shrink-0">
           <Palette
             className="w-3.5 h-3.5 text-[#63635E] dark:text-[#94A3B8] shrink-0"
             aria-hidden="true"
@@ -139,15 +153,34 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             type="button"
             onClick={onToggleSyncScroll}
             aria-pressed={syncScroll}
+            aria-label={syncScroll ? 'Scroll sync enabled' : 'Scroll sync paused'}
             title={syncScroll ? 'Scroll sync enabled' : 'Scroll sync paused'}
-            className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               syncScroll
                 ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
             }`}
           >
             {syncScroll ? <Link2 className="w-3.5 h-3.5" /> : <Unlink2 className="w-3.5 h-3.5" />}
-            <span className="hidden xl:inline">Sync</span>
+            <span className={actionLabelClass}>Sync</span>
+          </button>
+        )}
+
+        {onToggleFind && (
+          <button
+            type="button"
+            onClick={onToggleFind}
+            aria-pressed={findOpen}
+            aria-label="Find in preview"
+            title="Find in preview (Ctrl/Cmd + F)"
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              findOpen
+                ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
+                : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span className={actionLabelClass}>Find</span>
           </button>
         )}
 
@@ -157,7 +190,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             onClick={onToggleAllSections}
             aria-label={allSectionsCollapsed ? 'Expand all sections' : 'Collapse all sections'}
             title={allSectionsCollapsed ? 'Expand all sections' : 'Collapse all sections'}
-            className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               allSectionsCollapsed
                 ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
@@ -168,7 +201,7 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             ) : (
               <ChevronsDownUp className="w-3.5 h-3.5" />
             )}
-            <span className="hidden xl:inline">
+            <span className={actionLabelClass}>
               {allSectionsCollapsed ? 'Expand' : 'Fold'}
             </span>
           </button>
@@ -181,14 +214,14 @@ export const ReaderControlBar: React.FC<ReaderControlBarProps> = ({
             aria-pressed={pinnedToc}
             aria-label="Toggle right table of contents"
             title={pinnedToc ? 'Hide right table of contents' : 'Show right table of contents'}
-            className={`hidden lg:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            className={`hidden lg:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
               pinnedToc
                 ? 'text-[#2563EB] dark:text-[#60A5FA] bg-blue-500/10'
                 : 'text-[#63635E] dark:text-[#94A3B8] hover:bg-[#EAEAE6] dark:hover:bg-[#1E2532]'
             }`}
           >
             <ListTree className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">TOC</span>
+            <span className={actionLabelClass}>TOC</span>
           </button>
         )}
       </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, FileText } from 'lucide-react';
 import type {
   DocumentAst,
@@ -7,9 +7,11 @@ import type {
   ReadingWidth,
   ThemeMode,
 } from '../../engine/types';
+import { isBlockLineRangeChanged } from '../../utils/lineDiff';
 import { computeVisibleBlocks } from '../../utils/sectionCollapse';
 import { renderBlock } from './BlockRenderer';
 import { FrontmatterCard } from './FrontmatterCard';
+import { PreviewFindBar } from './PreviewFindBar';
 
 const READING_WIDTH_CLASSES: Record<ReadingWidth, string> = {
   standard: 'max-w-[74ch]',
@@ -19,6 +21,84 @@ const READING_WIDTH_CLASSES: Record<ReadingWidth, string> = {
 
 const BACK_TO_TOP_THRESHOLD_PX = 420;
 const LARGE_DOC_BLOCK_THRESHOLD = 40;
+const SKIP_FIND_SELECTOR = 'svg, .mermaid, button, input, textarea, select, .no-print, script, style';
+
+function unwrapPreviewFindMarks(root: HTMLElement | null) {
+  if (!root) return;
+  const marks = root.querySelectorAll('mark[data-preview-find="true"]');
+  if (marks.length === 0) return;
+  const parents = new Set<Node>();
+  marks.forEach((mark) => {
+    const parent = mark.parentNode;
+    if (!parent) return;
+    parents.add(parent);
+    const textNode = document.createTextNode(mark.textContent ?? '');
+    parent.replaceChild(textNode, mark);
+  });
+  parents.forEach((parent) => {
+    if (parent instanceof Element || parent instanceof DocumentFragment) {
+      parent.normalize();
+    }
+  });
+}
+
+function applyPreviewFindMarks(root: HTMLElement, query: string): HTMLElement[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+
+  const textNodes: Text[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const textNode = node as Text;
+    const parentEl = textNode.parentElement;
+    if (
+      parentEl &&
+      textNode.nodeValue &&
+      textNode.nodeValue.trim().length > 0 &&
+      !parentEl.closest(SKIP_FIND_SELECTOR)
+    ) {
+      textNodes.push(textNode);
+    }
+    node = walker.nextNode();
+  }
+
+  const createdMarks: HTMLElement[] = [];
+  const needleLen = needle.length;
+
+  for (const textNode of textNodes) {
+    const value = textNode.nodeValue ?? '';
+    const lower = value.toLowerCase();
+    let startIdx = lower.indexOf(needle);
+    if (startIdx === -1) continue;
+
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+
+    while (startIdx !== -1) {
+      if (startIdx > cursor) {
+        fragment.appendChild(document.createTextNode(value.slice(cursor, startIdx)));
+      }
+      const mark = document.createElement('mark');
+      mark.setAttribute('data-preview-find', 'true');
+      mark.className =
+        'rounded-[3px] px-[1px] bg-amber-200/90 dark:bg-amber-400/35 text-[#141413] dark:text-[#FEF3C7] transition-colors';
+      mark.textContent = value.slice(startIdx, startIdx + needleLen);
+      fragment.appendChild(mark);
+      createdMarks.push(mark);
+
+      cursor = startIdx + needleLen;
+      startIdx = lower.indexOf(needle, cursor);
+    }
+
+    if (cursor < value.length) {
+      fragment.appendChild(document.createTextNode(value.slice(cursor)));
+    }
+    textNode.parentNode?.replaceChild(fragment, textNode);
+  }
+
+  return createdMarks;
+}
 
 interface MarkdownPreviewProps {
   docId?: string;
@@ -30,6 +110,13 @@ interface MarkdownPreviewProps {
   mermaidPalette: MermaidPalette;
   collapsedHeadings?: ReadonlySet<string>;
   onToggleHeadingCollapse?: (headingId: string) => void;
+  findOpen?: boolean;
+  findQuery?: string;
+  onChangeFindQuery?: (value: string) => void;
+  onCloseFind?: () => void;
+  changedLines?: ReadonlySet<number>;
+  activeChangedIndex?: number;
+  activeChangedTrigger?: number;
   onToggleTask: (line: number) => void;
   onInsertStarter?: () => void;
   onCreateDoc?: () => void;
@@ -47,14 +134,25 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   mermaidPalette,
   collapsedHeadings,
   onToggleHeadingCollapse,
+  findOpen = false,
+  findQuery = '',
+  onChangeFindQuery,
+  onCloseFind,
+  changedLines,
+  activeChangedIndex,
+  activeChangedTrigger,
   onToggleTask,
   onInsertStarter,
   onCreateDoc,
   scrollRef,
   onScroll,
 }) => {
+  const articleRef = useRef<HTMLElement | null>(null);
+  const findMarksRef = useRef<HTMLElement[]>([]);
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
+  const [findMatchCount, setFindMatchCount] = useState(0);
+  const [activeFindIdx, setActiveFindIdx] = useState(0);
 
   const widthClass = READING_WIDTH_CLASSES[readingWidth];
   const bodyFontClass =
@@ -90,6 +188,76 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
     updateScrollIndicators();
   }, [docId, ast.blocks.length, collapsedHeadings]);
 
+  const highlightActiveFindMark = useCallback((idx: number, shouldScroll: boolean) => {
+    const marks = findMarksRef.current;
+    marks.forEach((mark, i) => {
+      if (i === idx) {
+        mark.setAttribute('data-preview-find-active', 'true');
+        mark.className =
+          'rounded-[3px] px-[1px] bg-amber-300 dark:bg-amber-400/75 text-[#141413] ring-1 ring-amber-600/80 dark:ring-amber-300 transition-colors';
+      } else {
+        mark.removeAttribute('data-preview-find-active');
+        mark.className =
+          'rounded-[3px] px-[1px] bg-amber-200/90 dark:bg-amber-400/35 text-[#141413] dark:text-[#FEF3C7] transition-colors';
+      }
+    });
+    if (shouldScroll && marks[idx]) {
+      marks[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
+
+  // Apply/clear DOM highlights for in-document Preview Find
+  useEffect(() => {
+    const root = articleRef.current;
+    unwrapPreviewFindMarks(root);
+    findMarksRef.current = [];
+
+    if (!findOpen || !findQuery.trim() || !root) {
+      setFindMatchCount(0);
+      setActiveFindIdx(0);
+      return;
+    }
+
+    const marks = applyPreviewFindMarks(root, findQuery);
+    findMarksRef.current = marks;
+    setFindMatchCount(marks.length);
+    setActiveFindIdx(0);
+    if (marks.length > 0) {
+      highlightActiveFindMark(0, true);
+    }
+
+    return () => {
+      unwrapPreviewFindMarks(root);
+      findMarksRef.current = [];
+    };
+  }, [findOpen, findQuery, docId, ast, collapsedHeadings, highlightActiveFindMark]);
+
+  const handleStepFindMatch = useCallback(
+    (delta: number) => {
+      const count = findMarksRef.current.length;
+      if (count === 0) return;
+      setActiveFindIdx((prev) => {
+        const next = ((prev + delta) % count + count) % count;
+        highlightActiveFindMark(next, true);
+        return next;
+      });
+    },
+    [highlightActiveFindMark],
+  );
+
+  // Jump smoothly to active externally changed block when stepped via ExternalUpdateBanner
+  useEffect(() => {
+    if (activeChangedIndex === undefined || activeChangedIndex < 0) return;
+    if (!activeChangedTrigger) return;
+    const root = articleRef.current;
+    if (!root) return;
+    const nodes = root.querySelectorAll<HTMLElement>('[data-external-changed="true"]');
+    const target = nodes[activeChangedIndex];
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeChangedIndex, activeChangedTrigger]);
+
   const handleContainerScroll = () => {
     updateScrollIndicators();
     onScroll?.();
@@ -98,6 +266,8 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
   const handleScrollToTop = () => {
     scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  let changedBlockCursor = -1;
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-white dark:bg-[#0E1116]">
@@ -114,6 +284,18 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
         />
       </div>
 
+      {findOpen && onChangeFindQuery && onCloseFind && (
+        <PreviewFindBar
+          query={findQuery}
+          matchCount={findMatchCount}
+          activeIndex={activeFindIdx}
+          onChangeQuery={onChangeFindQuery}
+          onPrev={() => handleStepFindMatch(-1)}
+          onNext={() => handleStepFindMatch(1)}
+          onClose={onCloseFind}
+        />
+      )}
+
       <div
         ref={scrollRef}
         onScroll={handleContainerScroll}
@@ -122,6 +304,7 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
         className="h-full overflow-y-auto bg-white dark:bg-[#0E1116]"
       >
         <article
+          ref={articleRef}
           className={`mx-auto w-full px-6 sm:px-10 lg:px-14 py-9 sm:py-12 transition-[max-width] duration-200 ${widthClass} ${bodyFontClass}`}
         >
           {ast.frontmatter.length === 0 && ast.blocks.length === 0 ? (
@@ -164,6 +347,20 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
               <FrontmatterCard entries={ast.frontmatter} />
               {visibleItems.map((item) => {
                 const key = `blk-${item.index}-${item.block.line}`;
+                const nextBlockLine = ast.blocks[item.index + 1]?.line;
+                const isExternallyChanged =
+                  changedLines && changedLines.size > 0
+                    ? isBlockLineRangeChanged(item.block.line, nextBlockLine, changedLines)
+                    : false;
+
+                if (isExternallyChanged) {
+                  changedBlockCursor += 1;
+                }
+                const isActiveChangedBlock =
+                  isExternallyChanged &&
+                  activeChangedIndex !== undefined &&
+                  changedBlockCursor === activeChangedIndex;
+
                 const collapseOptions =
                   item.isCollapsibleHeading && onToggleHeadingCollapse
                     ? {
@@ -173,6 +370,24 @@ export const MarkdownPreview: React.FC<MarkdownPreviewProps> = ({
                       }
                     : undefined;
                 const rendered = renderBlock(item.block, key, blockCtx, collapseOptions);
+
+                if (isExternallyChanged) {
+                  return (
+                    <div
+                      key={key}
+                      data-external-changed="true"
+                      data-external-changed-active={isActiveChangedBlock ? 'true' : undefined}
+                      className={`relative border-l-[3px] border-emerald-500 dark:border-emerald-400 pl-3.5 -ml-3.5 rounded-r-md transition-colors ${
+                        isActiveChangedBlock
+                          ? 'bg-emerald-100/70 dark:bg-emerald-900/35 ring-1 ring-emerald-400/50'
+                          : 'bg-emerald-50/45 dark:bg-emerald-950/25'
+                      }`}
+                    >
+                      {rendered}
+                    </div>
+                  );
+                }
+
                 if (isLargeDocument && item.block.type !== 'mermaidDiagram') {
                   return (
                     <div
