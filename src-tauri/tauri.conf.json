@@ -35,7 +35,7 @@
       {
         "ext": ["md", "markdown", "mdc"],
         "name": "Markdown Document",
-        "description": "Markdown & Cursor Rule Document",
+        "description": "Markdown and Cursor Rule Document",
         "role": "Editor"
       }
     ],
